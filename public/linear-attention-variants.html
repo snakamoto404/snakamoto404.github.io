@@ -267,6 +267,9 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
     mem1: '#0f766e',  // memory 1 of a mixture of memories: teal
     mem2: '#d97706',  // memory 2: orange
     mem3: '#2f86d6',  // memory 3: sky blue
+    scanA: '#24508f', // scans: the A element of F_t = (A_t, B_t): navy
+    scanB: '#c2610c', // scans: the B element: burnt orange
+    maroon: '#800000', // a cost to watch (the scan's memory)
   };
   const tex = (window.MathJax.tex ||= {});
   tex.macros ||= {};
@@ -633,7 +636,7 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
       gate = false,       // false | 'rows' (decay v dims) | 'cols' (decay k dims); true = 'cols'
       gateLabel,          // TeX for the gate vector (default: \alpha_t for rows, 1-\lambda for cols)
       readout = true,     // false: stop at S_t (no q_t, no o_t)
-      equations = [],     // [{ phase, tex, hot: [phases] }] shown top-right, revealed at that phase of the first token
+      equations = [],     // [{ phase, tex, hot: [phases] }] shown below the diagram, revealed at that phase of the first token
       ariaLabel = 'Recurrent state update',
     } = options;
 
@@ -752,13 +755,13 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
 
     const html = `
       <div class="recurrent" data-step="${firstStep}" data-anim="fade" style="width:${W}px">
-        ${eqs}
         <div class="stream" style="height:${H}px; --slide:${G.prev.x - G.cur.x}px" aria-label="${ariaLabel}">${parts}</div>
+        ${eqs}
       </div>`;
 
     const S = `#${id} .recurrent`;
     const css = `
-      ${S} .eqs { position: absolute; top: 0; right: 0; text-align: right; font-size: 22px; line-height: 1.5; color: var(--ink); }
+      ${S} .eqs { margin-top: 20px; text-align: center; font-size: 24px; line-height: 1.7; color: var(--ink); }
       ${S} .eqs p { margin: 0; transition: opacity 0.35s var(--ease); }
       ${S} .eqs p.is-shown:not(.hot) { opacity: 0.55; }  /* highlight by dimming: symbols keep their colours */
 
@@ -1197,10 +1200,10 @@ Deck.slide({
 // Steps: 0 = full o_t with phi(t, s) substituted; 1 = same formula in bra-ket notation (cross-fade);
 //        2 = "get rid of the softmax?"; 3-5 = derivation that pulls q out; 6 = name the operator S_t;
 //        7 = bracket lines 1-2: associativity at work; 8 = S_t is an add-only state matrix;
-//        9.. = recurrent view (widgets/state-stream.js), one click per phase, tokens t = 3..8:
-//               phase 0 x_t arrives (the previous S_t slides over into S_{t-1}), 1 x_t -> v_t, k_t, q_t,
+//        9-13 = recurrent view (widgets/state-stream.js), one pass (token t = 3), one click per phase:
+//               phase 0 x_t arrives, 1 x_t -> v_t, k_t, q_t,
 //               2 v_t, k_t form the outer product |v_t><k_t|, 3 S_{t-1} + |v_t><k_t| = S_t,
-//               4 S_t q_t -> o_t. The two equations appear with the first token's phases 3 and 4.
+//               4 S_t q_t -> o_t. The two equations (below the diagram) appear with phases 3 and 4.
 // Colours: deck/palette.js; x_t / o_t black.
 // Scores are written k-first (k_s^T q_t = <k_s|q_t>) so line 1 -> line 2 only moves |v_s>.
 (() => {
@@ -1208,7 +1211,7 @@ Deck.slide({
     id: 'linear-attention',
     firstStep: 9,
     demoT: 3,
-    lastT: 8,
+    lastT: 3,
     equations: [
       { phase: 'add', tex: String.raw`\(S_t = S_{t-1} + \cv{|v_t\rangle}\ck{\langle k_t|}\)` },
       { phase: 'read', tex: String.raw`\(|o_t\rangle = S_t\cq{|q_t\rangle}\)` },
@@ -2079,6 +2082,648 @@ Deck.slide({
       #triadic .readings ul { margin-top: 14px; color: var(--ink); }
       #triadic .aside { font-size: 20px; color: var(--muted); white-space: nowrap; }
     `,
+  });
+})();
+</script>
+    <script>
+// pages.md § From semantics to engineering: the lineage of the deck's variants, left to right.
+//   attention -> linear attn -> { GLA (forget gate) | GDN (delta rule) } -> KDA -> { MoM | Triadic }
+// Each node is a picture of what it keeps as memory, and each is built out of its parent on its click.
+// Steps: 0 = attention (the KV-cache); 1 = the cache folds into one state; 2 = GLA; 3 = GDN;
+//        4 = KDA, taking the gate from GLA and the erased subspace from GDN; 5 = the test-time training
+//        group, and the two mechanisms are renamed in its terms (weight decay, L_2 lr); 6 = MoM (four
+//        stacked states, two active); 7 = Triadic (a d x d x E state, addressed by kron(router, key));
+//        8 = the closing question.
+// Layout: equal-length forks, the same gap between a connector and what it joins, and each fork's two
+// labels mirrored about the middle row, the same distance outside their curves.
+// Colours (deck/palette.js): k, v in the cache; alpha on the forget gate; violet on the erased
+// subspace; memory colours on MoM's active states and router weights; Triadic is ink but for its key.
+(() => {
+  const W = 1088;
+  const H = 430;
+  const Y = { top: 66, mid: 186, bot: 306 };                               // row centres
+  const X = { attn: 62, linear: 341, gate: 562, kda: 783, end: 1022 };     // column centres
+  const NAME = 60;                                                          // name baseline, below the row centre
+  const CELL = 15;
+  const GAP = 3;
+  const P = CELL + GAP;
+  const GRID = 4 * P - GAP;
+  const GATE = [0.95, 0.3, 0.68, 0.1];   // forget gate, per key dimension (column)
+  const ERASED = 2;                      // the column standing for the |k_t> subspace
+
+  const AIR = 14;                        // between a connector's end and the node it joins
+  const OUT = GRID / 2 + AIR;            // connectors leave / reach a 4 x 4 state this far from its centre
+  const FORK = 8;                        // vertical offset of the two connectors at a shared end
+  const ARRIVE = X.end - 68;             // where both connectors into the last column stop
+  const LABEL = { drop: 94, air: 12 };   // fork labels: distance from the middle row, and from the curve
+
+  const f = (v) => +v.toFixed(2);
+  const shade = (i, seed = 0) => 0.28 + 0.5 * Math.abs(Math.sin(i * 2.3 + seed * 1.7 + 1));
+  const rect = (x, y, size, cls, style = '') =>
+    `<rect class="${cls}" x="${f(x)}" y="${f(y)}" width="${size}" height="${size}" rx="${f(size * 0.22)}"${style ? ` style="${style}"` : ''} />`;
+  // n x n cells centred on (cx, cy); paint(row, col, index) -> [class, style]
+  const grid = (cx, cy, paint, n = 4, size = CELL, gap = GAP) => {
+    const span = n * (size + gap) - gap;
+    return Array.from({ length: n * n }, (_, i) => {
+      const r = Math.floor(i / n);
+      const c = i % n;
+      const [cls, style] = paint(r, c, i);
+      return rect(cx - span / 2 + c * (size + gap), cy - span / 2 + r * (size + gap), size, cls, style);
+    }).join('');
+  };
+  const plain = (r, c, i) => ['ink', `--a:${f(shade(i))}`];
+  const gatedPaint = (r, c, i) => ['ink decays', `--a:${f(shade(i))}; --to:${f(0.05 + shade(i) * GATE[c])}; --d:${c * 60}ms`];
+  const erasable = (paint) => (r, c, i) => {
+    if (c !== ERASED) return paint(r, c, i);
+    return ['ink erases', `--a:${f(shade(i))}; --d:${r * 80}ms`];
+  };
+  // the forget gate: a row of cells above the state at (cx, cy)
+  const gateRow = (cx, cy) => GATE.map((g, c) =>
+    rect(cx - GRID / 2 + c * P, cy - GRID / 2 - CELL - 6, CELL, 'alpha', `--a:${f(0.12 + 0.88 * g)}`)).join('');
+
+  const name = (x, y, text) => `<text class="name" x="${x}" y="${y + NAME}">${text}</text>`;
+  // an S-shaped connector, horizontal at both ends, with its chevron
+  const edge = (x1, y1, x2, y2) => {
+    const m = (x1 + x2) / 2;
+    const d = y1 === y2 ? `M${x1} ${y1}H${x2}` : `M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}`;
+    return `<path class="edge" pathLength="1" d="${d}" /><path class="head" d="M${x2 - 6} ${y2 - 5}L${x2} ${y2}L${x2 - 6} ${y2 + 5}" />`;
+  };
+  // x of edge(x1, y1, x2, y2) where it passes height y
+  const edgeX = (x1, y1, x2, y2, y) => {
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 30; i++) {
+      const t = (lo + hi) / 2;
+      if ((y1 + (y2 - y1) * t * t * (3 - 2 * t) - y) / (y2 - y1) < 0) lo = t;
+      else hi = t;
+    }
+    const m = (x1 + x2) / 2;
+    const u = 1 - lo;
+    return u ** 3 * x1 + 3 * u * lo * m + lo ** 3 * x2;
+  };
+  const label = (x, y, text, cls = '', attrs = '') => `<text class="how ${cls}" x="${f(x)}" y="${y}"${attrs}>${text}</text>`;
+  // a fork out of the state at column x towards (x2, row), and the label that sits outside that curve
+  const fork = (x, x2, row) => {
+    const up = row < Y.mid;
+    const curve = [x + OUT, Y.mid + (up ? -FORK : FORK), x2, row];
+    const baseline = Y.mid + (up ? -LABEL.drop : LABEL.drop) + 6;
+    const nearest = up ? baseline + 4 : baseline - 13; // the text edge that comes closest to the curve
+    const end = edgeX(...curve, nearest) - LABEL.air;
+    return { edge: edge(...curve), label: (text, cls, attrs) => label(end, baseline, text, cls, attrs) };
+  };
+  // starts at (dx, dy) from its drawn position and travels home when its step arrives
+  const travel = (dx, dy, body, cls = '') => `<g class="travel ${cls}" style="--dx:${f(dx)}px; --dy:${f(dy)}px">${body}</g>`;
+  const stage = (step, body, cls = '') =>
+    `<g class="stage ${cls}"${step ? ` data-step="${step}" data-anim="fade"` : ''}>${body}</g>`;
+
+  const toGLA = fork(X.linear, X.gate - OUT, Y.top);
+  const toGDN = fork(X.linear, X.gate - OUT, Y.bot);
+  const toMoM = fork(X.kda, ARRIVE, Y.top);
+  const toTri = fork(X.kda, ARRIVE, Y.bot);
+  const TTT_STEP = 5;
+  const untilTTT = ` data-step-out="${TTT_STEP}"`;
+
+  // ---- attention: the KV-cache, one column per token (keys above values), still growing ----
+  const COLS = 6;
+  const cacheLeft = X.attn - ((COLS + 1) * P - GAP) / 2;
+  const cacheRight = cacheLeft + (COLS + 1) * P - GAP;
+  const cacheRow = (r) => Y.mid - (4 * P) / 2 + r * P + (r > 1 ? 3 : 0);
+  const cacheColumn = (c) => Array.from({ length: 4 }, (_, r) =>
+    rect(cacheLeft + c * P, cacheRow(r), CELL, r < 2 ? 'key' : 'value', `--a:${f(shade(c * 4 + r, 3))}`)).join('');
+  const cache = Array.from({ length: COLS }, (_, c) => cacheColumn(c)).join('')
+    + Array.from({ length: 4 }, (_, r) => rect(cacheLeft + COLS * P + 0.5, cacheRow(r) + 0.5, CELL - 1, 'next')).join('');
+  // copies of the cached columns, which collapse into the state
+  const folding = Array.from({ length: COLS }, (_, c) => {
+    const centre = cacheLeft + c * P + CELL / 2;
+    return `<g class="fold" style="--dx:${f(X.linear - centre)}px; --d:${(COLS - 1 - c) * 55}ms">${cacheColumn(c)}</g>`;
+  }).join('');
+
+  // ---- MoM: four states stacked behind one another; the router activates two of them ----
+  const MOM = { cell: 10, gap: 2.4, pad: 4, depth: 14, count: 4, weight: 9 };
+  const ACTIVE = { 0: 'm0', 2: 'm1' };   // sheet index (front = 0) -> memory colour
+  const side = 4 * (MOM.cell + MOM.gap) - MOM.gap + 2 * MOM.pad;
+  const stack = { left: X.end - 56, bottom: Y.top + 36 };
+  const backToFront = Array.from({ length: MOM.count }, (_, i) => MOM.count - 1 - i);
+  const sheets = backToFront.map((e) => {
+    const x = stack.left + e * MOM.depth;
+    const y = stack.bottom - side - e * MOM.depth;
+    const cx = x + side / 2;
+    const cy = y + side / 2;
+    return travel(X.kda - cx, Y.mid - cy,
+      `<rect class="sheet" x="${f(x)}" y="${f(y)}" width="${f(side)}" height="${f(side)}" rx="6" />`
+      + grid(cx, cy, (r, c, i) => ['memory', `--a:${f(shade(i, e * 2 + 1))}`], 4, MOM.cell, MOM.gap), ACTIVE[e] || 'idle');
+  }).join('');
+  // one router weight at the foot of each sheet: filled for the active ones
+  const weights = backToFront.map((e) => rect(stack.left + side + 5 + e * MOM.depth,
+    stack.bottom - MOM.weight - e * MOM.depth, MOM.weight, `weight ${ACTIVE[e] || 'off'}`)).join('');
+
+  // ---- Triadic: a d x d x E block of state; its two key axes are the Kronecker factors ----
+  const TRI = { cell: 11, gap: 2.4, E: 3, step: 10 };
+  const TP = TRI.cell + TRI.gap;
+  const face = 4 * TP - TRI.gap;
+  const cube = { left: X.end - 37, right: X.end - 37 + face, bottom: Y.bot + 18, top: Y.bot + 18 - face };
+  const polygon = (points, a) => `<polygon class="ink" points="${points.map((p) => p.map(f).join(',')).join(' ')}" style="--a:${f(a)}" />`;
+  const depthCell = (z) => [z * TRI.step + TRI.gap, (z + 1) * TRI.step]; // extent of layer z, up and to the right
+  // the top and right faces, one group per layer so that the block can extrude backwards
+  const slabs = Array.from({ length: TRI.E }, (_, z) => {
+    const [u0, u1] = depthCell(z);
+    const topFace = Array.from({ length: 4 }, (_, c) => {
+      const x = cube.left + c * TP;
+      const y = cube.top;
+      return polygon([[x + u0, y - u0], [x + TRI.cell + u0, y - u0], [x + TRI.cell + u1, y - u1], [x + u1, y - u1]],
+        0.04 + 0.42 * shade(c + z * 4, 5));
+    });
+    const sideFace = Array.from({ length: 4 }, (_, r) => {
+      const x = cube.right;
+      const y = cube.top + r * TP;
+      return polygon([[x + u0, y - u0], [x + u1, y - u1], [x + u1, y + TRI.cell - u1], [x + u0, y + TRI.cell - u0]],
+        0.3 + 0.68 * shade(r + z * 4, 9));
+    });
+    return `<g class="slab" style="--z:${z}">${[...topFace, ...sideFace].join('')}</g>`;
+  }).join('');
+  const front = travel(X.kda - (cube.left + face / 2), Y.mid - (cube.top + face / 2),
+    grid(cube.left + face / 2, cube.top + face / 2, (r, c, i) => ['ink', `--a:${f(shade(i, 2))}`], 4, TRI.cell, TRI.gap));
+  // the key (d) under the front face, the router (E) along the depth edge, and the product between them
+  const keyVector = Array.from({ length: 4 }, (_, c) =>
+    rect(cube.left + c * TP, cube.bottom + 7, TRI.cell, 'key', `--a:${f(shade(c, 7))}`)).join('');
+  const router = [0.85, 0.5, 0.22].map((a, z) => {
+    const [u0, u1] = depthCell(z);
+    const x = cube.right + 7;
+    const y = cube.bottom;
+    return polygon([[x + u0, y - u0], [x + 10 + u0, y - u0], [x + 10 + u1, y - u1], [x + u1, y - u1]], a);
+  }).join('');
+  const times = { x: cube.right + 9, y: cube.bottom + 12.5, r: 5.5, a: 3.2 };
+  const kron = `<circle class="times" cx="${f(times.x)}" cy="${times.y}" r="${times.r}" />`
+    + `<path class="times" d="M${f(times.x - times.a)} ${times.y - times.a}l${2 * times.a} ${2 * times.a}`
+    + `m0 ${-2 * times.a}l${-2 * times.a} ${2 * times.a}" />`;
+  const dims = `<text class="dim" x="${f(cube.left - 10)}" y="${cube.bottom + 17}">d</text>`
+    + `<text class="dim" x="${f(cube.right + 37)}" y="${cube.bottom + 2}">E</text>`;
+
+  // ---- the test-time training group: a bracket under linear attn ... KDA ----
+  const group = { x1: X.linear - 53, x2: X.kda + 53, y: Y.bot + NAME + 28 };
+  const bracket = `M${group.x1} ${group.y - 11}v5q0 6 6 6H${group.x2 - 6}q6 0 6 -6v-5`;
+
+  const svg = [
+    stage(0, cache + name(X.attn, Y.mid, 'Attention')),
+
+    stage(1, edge(cacheRight + AIR, Y.mid, X.linear - OUT, Y.mid)
+      + label((cacheRight + X.linear + AIR - OUT) / 2, Y.mid - 14, 'linearize kernel', 'over')
+      + folding
+      + `<g class="late">${grid(X.linear, Y.mid, plain)}</g>`
+      + name(X.linear, Y.mid, 'Linear attn'), 'linearize'),
+
+    stage(2, toGLA.edge
+      + toGLA.label('forget gate', 'forget', untilTTT)
+      + travel(X.linear - X.gate, Y.mid - Y.top, grid(X.gate, Y.top, gatedPaint))
+      + `<g class="drop">${gateRow(X.gate, Y.top)}</g>`
+      + name(X.gate, Y.top, 'GLA'), 'gla'),
+
+    stage(3, toGDN.edge
+      + toGDN.label('delta rule', 'erase', untilTTT)
+      + travel(X.linear - X.gate, Y.mid - Y.bot, grid(X.gate, Y.bot, erasable(plain)))
+      + name(X.gate, Y.bot, 'GDN'), 'gdn'),
+
+    // KDA: the state without the erased column, then that column from GDN and the gate from GLA
+    stage(4, edge(X.gate + OUT, Y.top, X.kda - OUT, Y.mid - FORK)
+      + edge(X.gate + OUT, Y.bot, X.kda - OUT, Y.mid + FORK)
+      + `<g class="early">${grid(X.kda, Y.mid, (r, c, i) => (c === ERASED ? ['blank'] : gatedPaint(r, c, i)))}</g>`
+      + travel(X.gate - X.kda, Y.bot - Y.mid,
+        grid(X.kda, Y.mid, (r, c) => (c === ERASED ? ['erased'] : ['blank'])))
+      + travel(X.gate - X.kda, Y.top - Y.mid, gateRow(X.kda, Y.mid))
+      + name(X.kda, Y.mid, 'KDA'), 'kda'),
+
+    stage(TTT_STEP, `<path class="bracket" pathLength="1" d="${bracket}" />`
+      + `<text class="group" x="${(group.x1 + group.x2) / 2}" y="${group.y + 28}">test-time training</text>`
+      + toGLA.label('weight decay', 'forget')
+      + toGDN.label('<tspan class="math">L</tspan><tspan class="sub" dy="4">2</tspan><tspan dy="-4"> lr</tspan>', 'erase'), 'ttt'),
+
+    stage(6, toMoM.edge
+      + toMoM.label('sparsity')
+      + sheets
+      + `<g class="late">${weights}</g>`
+      + name(X.end, Y.top, 'MoM'), 'mom'),
+
+    stage(7, toTri.edge
+      + toTri.label('kron factorization')
+      + slabs
+      + front
+      + `<g class="late">${keyVector}${router}${kron}${dims}</g>`
+      + name(X.end, Y.bot, 'Triadic'), 'tri'),
+  ].join('');
+
+  const S = '#semantics-to-engineering';
+
+  Deck.slide({
+    id: 'semantics-to-engineering',
+    title: 'From semantics to engineering',
+    html: `
+      <h2>From semantics to engineering</h2>
+
+      <svg class="lineage" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img"
+           aria-label="Attention, with its growing KV-cache, becomes linear attention by linearizing the kernel. Linear attention branches into GLA, which adds a forget gate, and GDN, which adds the delta rule; both combine into KDA. These four are test-time training, where the forget gate is weight decay and the delta rule has an L2 learning rate. From KDA, sparsity gives mixture of memories, with two of four states active, and in parallel Kronecker factorization gives triadic linear attention, with a three-dimensional state.">
+        ${svg}
+      </svg>
+
+      <ul class="closing" data-step="8" data-anim="fade">
+        <li>What about <span class="theme">prefill parallelism</span>?</li>
+      </ul>
+    `,
+    css: `
+      ${S} .slide-canvas { padding-bottom: 48px; }
+      ${S} h2 { margin-bottom: 0; }
+      ${S} .lineage { display: block; flex: none; margin: auto 0; overflow: visible; }
+      ${S} .closing { flex: none; margin-bottom: 0; color: var(--ink); }
+      ${S} .closing li { margin: 0; }
+
+      ${S} text { text-anchor: middle; }
+      ${S} .name { font-size: 20px; font-weight: 600; fill: var(--ink); }
+      ${S} .how { font-size: 17px; fill: var(--muted); text-anchor: end; }
+      ${S} .how.over { text-anchor: middle; }
+      ${S} .how.forget { fill: var(--c-a); }
+      ${S} .how.erase { fill: var(--c-erase); }
+      ${S} .math, ${S} .dim { font-family: "STIX Two Text", "Times New Roman", serif; font-style: italic; }
+      ${S} .math { font-size: 19px; }
+      ${S} .sub { font-size: 12px; }
+      ${S} .dim { font-size: 18px; fill: var(--muted); }
+      ${S} .group { font-size: 20px; font-weight: 700; fill: var(--theme); }
+
+      ${S} .edge, ${S} .head { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+      ${S} .bracket { fill: none; stroke: var(--theme); stroke-width: 2; stroke-linecap: round; }
+
+      ${S} .ink { fill: rgb(var(--rgb-x)); fill-opacity: var(--a); }
+      ${S} rect.key { fill: rgb(var(--rgb-k)); fill-opacity: var(--a); }
+      ${S} rect.value { fill: rgb(var(--rgb-v)); fill-opacity: var(--a); }
+      ${S} rect.alpha { fill: rgb(var(--rgb-a)); fill-opacity: var(--a); }
+      ${S} rect.next { fill: none; stroke: var(--muted); stroke-opacity: 0.55; stroke-dasharray: 3 3; }
+      ${S} rect.erased { fill: rgb(var(--rgb-erase) / 0.1); stroke: rgb(var(--rgb-erase)); stroke-width: 1.5; }
+      ${S} rect.blank { fill: none; }
+      ${S} .times { fill: none; stroke: var(--muted); stroke-width: 1.1; stroke-linecap: round; }
+
+      /* MoM: active sheets take a memory colour, idle ones stay faint */
+      ${S} .m0 { --c: var(--rgb-mem1); }
+      ${S} .m1 { --c: var(--rgb-mem2); }
+      ${S} rect.sheet { fill: #fff; stroke: rgb(var(--c)); stroke-width: 1.25; }
+      ${S} rect.memory { fill: rgb(var(--c)); fill-opacity: var(--a); }
+      ${S} .idle rect.sheet { stroke: rgb(var(--rgb-x) / 0.2); }
+      ${S} .idle rect.memory { fill: rgb(var(--rgb-x)); fill-opacity: calc(var(--a) * 0.22); }
+      ${S} rect.weight { fill: rgb(var(--c)); }
+      ${S} rect.weight.off { fill: #fff; stroke: rgb(var(--rgb-x) / 0.3); }
+
+      /* ----- motion: everything below only describes how a step arrives ----- */
+      ${S} .stage { transition: opacity 0.25s var(--ease); }
+
+      /* connector draws itself, then its chevron; label and name follow */
+      ${S} .edge { stroke-dasharray: 1 1; transition: stroke-dashoffset 0.6s var(--ease); }
+      ${S} .head { transition: opacity 0.2s var(--ease) 0.45s; }
+      ${S} .how { transition: opacity 0.4s var(--ease) 0.25s; }
+      ${S} .name { transition: opacity 0.4s var(--ease) 0.75s; }
+      ${S} .stage[data-step]:not(.is-shown) .edge { stroke-dashoffset: 1; }
+      ${S} .stage[data-step]:not(.is-shown) :is(.head, .how, .name) { opacity: 0; transition-delay: 0s; }
+
+      /* a state leaves its parent */
+      ${S} .travel { transition: transform 0.8s var(--ease) 0.15s; }
+      ${S} .stage[data-step]:not(.is-shown) .travel { transform: translate(var(--dx), var(--dy)); transition-delay: 0s; }
+
+      /* linearize: the cached columns fold into one fixed-size state */
+      ${S} .fold { transform-box: fill-box; transform-origin: center; opacity: 0; transform: translate(var(--dx), 0) scale(0.55);
+        transition: transform 0.75s var(--ease) var(--d), opacity 0.3s ease-in calc(var(--d) + 0.35s); }
+      ${S} .stage[data-step]:not(.is-shown) .fold { opacity: 1; transform: none; transition-delay: 0s; }
+      ${S} .linearize .late { transition: opacity 0.45s var(--ease) 0.6s; }
+      ${S} .linearize .name { transition-delay: 0.85s; }
+      ${S} .linearize .how { transition-delay: 0.9s; }
+
+      /* forget: the gate drops in, then each column decays by its gate value */
+      ${S} rect.decays { fill-opacity: var(--to); transition: fill-opacity 0.5s var(--ease) calc(1.15s + var(--d)); }
+      ${S} .stage[data-step]:not(.is-shown) rect.decays { fill-opacity: var(--a); transition-delay: 0s; }
+      ${S} .drop { transition: opacity 0.35s var(--ease) 0.85s, transform 0.5s var(--ease) 0.85s; }
+      ${S} .stage[data-step]:not(.is-shown) .drop { opacity: 0; transform: translateY(-14px); transition-delay: 0s; }
+
+      /* erase: the key subspace empties from top to bottom */
+      ${S} rect.erases { fill: rgb(var(--rgb-erase)); fill-opacity: 0.1; stroke: rgb(var(--rgb-erase)); stroke-width: 1.5; stroke-opacity: 1;
+        transition: fill 0.35s var(--ease) calc(0.95s + var(--d)), fill-opacity 0.35s var(--ease) calc(0.95s + var(--d)), stroke-opacity 0.35s var(--ease) calc(0.95s + var(--d)); }
+      ${S} .stage[data-step]:not(.is-shown) rect.erases { fill: rgb(var(--rgb-x)); fill-opacity: var(--a); stroke-opacity: 0; transition-delay: 0s; }
+
+      /* KDA: the two mechanisms arrive from their branches, then the gate acts */
+      ${S} .kda .early { transition: opacity 0.4s var(--ease) 0.45s; }
+      ${S} .kda .travel { transition: transform 0.9s var(--ease) 0.2s; }
+      ${S} .kda rect.decays { transition-delay: calc(1.05s + var(--d)); }
+      ${S} .kda .name { transition-delay: 0.9s; }
+      ${S} .stage[data-step]:not(.is-shown) :is(.early, .late) { opacity: 0; transition-delay: 0s; }
+
+      /* test-time training: the bracket draws, and the mechanism names change over */
+      ${S} .bracket { stroke-dasharray: 1 1; transition: stroke-dashoffset 0.8s var(--ease); }
+      ${S} .group { transition: opacity 0.4s var(--ease) 0.5s; }
+      ${S} .stage[data-step]:not(.is-shown) .bracket { stroke-dashoffset: 1; }
+      ${S} .stage[data-step]:not(.is-shown) .group { opacity: 0; transition-delay: 0s; }
+      ${S} .how[data-step-out]:not(.is-shown) { transition: opacity 0.3s var(--ease); }
+      ${S} .ttt .how { transition-delay: 0.35s; }
+
+      /* copies of the KDA state fade in as they leave it, so it is never covered */
+      ${S} :is(.mom, .tri) .travel { transition: transform 0.8s var(--ease) 0.15s, opacity 0.55s ease-in 0.2s; }
+      ${S} .stage[data-step]:not(.is-shown):is(.mom, .tri) .travel { opacity: 0; transition-delay: 0s; }
+
+      /* sparsity: ink copies fan out, then two take a memory colour and two go faint */
+      ${S} .mom :is(rect.sheet, rect.memory) { transition: fill 0.45s var(--ease) 0.85s, fill-opacity 0.45s var(--ease) 0.85s, stroke 0.45s var(--ease) 0.85s; }
+      ${S} .stage[data-step]:not(.is-shown).mom rect.memory { fill: rgb(var(--rgb-x)); fill-opacity: var(--a); transition-delay: 0s; }
+      ${S} .stage[data-step]:not(.is-shown).mom rect.sheet { stroke: rgb(var(--rgb-x) / 0.2); transition-delay: 0s; }
+      ${S} .mom .late { transition: opacity 0.4s var(--ease) 0.9s; }
+
+      /* Kronecker: the state arrives, extrudes layer by layer, then its two key factors appear */
+      ${S} .slab { transition: opacity 0.3s var(--ease) calc(0.85s + var(--z) * 0.14s), transform 0.4s var(--ease) calc(0.85s + var(--z) * 0.14s); }
+      ${S} .stage[data-step]:not(.is-shown) .slab { opacity: 0; transform: translate(-${TRI.step}px, ${TRI.step}px); transition-delay: 0s; }
+      ${S} .tri .late { transition: opacity 0.45s var(--ease) 1.4s; }
+    `,
+  });
+})();
+</script>
+    <script>
+// pages.md § Theoretical parallelism: scans, first page: the prefix sums of T elements as a balanced tree
+// up (the sum, depth log T) and a second pass of the same depth back out (every prefix). The general
+// recurrence is on the next page (170-scan-composition.js).
+// Steps: 0 = "sum over T elements"; 1-4 = the upward pass, one level per click from the leaves;
+//        5-7 = the downward pass above it, one level per click, in S_j (the prefix sum up to j).
+// Drawn for T = 8: leaves at the bottom, one level per parallel step.
+// Downward pass: an upper node sits above the lower node covering the same block and holds the prefix sum
+// up to the end of that block. It adds that lower sum (dashed) to the prefix just left of the block
+// (nothing, for the first block). A prefix is drawn only where it is first formed (S_T: the root), and once
+// more on the top row, which lists all of S_1 ... S_T.
+// Colours: none, everything is ink.
+(() => {
+  // ---- tree geometry (design px) ----
+  const W = 1088;
+  const T = 8;
+  const DEPTH = Math.log2(T);
+  const RISE = 62;                     // between levels
+  const NODE = 32;                     // node height
+  const STEP = 140;                    // between leaves; keeps the dashed lines clear of the wide nodes
+  const FIRST = (W - (T - 1) * STEP) / 2; // x of the first leaf (the tree is centred)
+  const ROWS = 2 * DEPTH + 1;          // the upward pass, then DEPTH levels back out
+  const H = (ROWS - 1) * RISE + NODE;
+  // ---- click on which each pass starts ----
+  const UP = 1;
+  const DOWN = UP + DEPTH + 1;
+
+  // x of node j on a tree level (0 = leaves); rows count upwards over both passes
+  const xAt = (level, j) => FIRST + STEP * (j * 2 ** level + (2 ** level - 1) / 2);
+  const yAt = (row) => H - NODE / 2 - row * RISE;
+  const on = (row) => `data-step="${UP + row}" data-anim="fade"`;
+  // from the top of one node to the bottom of another
+  const link = (x1, row1, x2, row2, attrs = 'pathLength="1"') =>
+    `<path ${attrs} d="M${x1} ${yAt(row1) - NODE / 2}L${x2} ${yAt(row2) + NODE / 2}" />`;
+  const node = (x, row, body, when = on(row), cls = '') =>
+    `<div class="node ${cls}" ${when} style="left:${x}px; top:${yAt(row)}px">\\(${body}\\)</div>`;
+  const sum = (a, b) => {
+    if (a === b) return `x_${a}`;
+    return b === a + 1 ? `x_${a} + x_${b}` : `x_${a} {+} \\cdots {+} x_${b}`;
+  };
+
+  const edges = [];
+  const nodes = [];
+
+  // upward pass: row = tree level
+  for (let level = 0; level <= DEPTH; level++) {
+    const lines = [];
+    for (let j = 0; j < T / 2 ** level; j++) {
+      const x = xAt(level, j);
+      if (level) for (const child of [2 * j, 2 * j + 1]) lines.push(link(xAt(level - 1, child), level - 1, x, level));
+      const first = j * 2 ** level + 1;
+      const body = sum(first, first + 2 ** level - 1);
+      if (level === DEPTH) {
+        // the root is renamed S_T when the downward pass starts
+        nodes.push(node(x, level, body, `${on(level)} data-step-out="${DOWN}"`));
+        nodes.push(node(x, level, `S_${T}`, on(level + 1)));
+      } else {
+        nodes.push(node(x, level, body, on(level), level ? '' : 'leaf'));
+      }
+    }
+    if (level) edges.push(`<g ${on(level)}>${lines.join('')}</g>`);
+  }
+
+  // downward pass: row DEPTH + u mirrors tree level DEPTH - u
+  const formed = new Map([[T, [xAt(DEPTH, 0), DEPTH]]]); // prefix end -> [x, row] of its node
+  for (let u = 1; u <= DEPTH; u++) {
+    const level = DEPTH - u;
+    const row = DEPTH + u;
+    const lines = [];
+    for (let j = 0; j < T / 2 ** level; j++) {
+      const x = xAt(level, j);
+      const end = (j + 1) * 2 ** level;
+      const from = (prefix) => link(...formed.get(prefix), x, row);
+      if (formed.has(end)) {
+        if (level) continue;               // already drawn below: repeat it on the top row only
+        lines.push(from(end));
+      } else {
+        lines.push(link(x, level, x, row, 'class="reuse"')); // the lower sum ...
+        if (j) lines.push(from(j * 2 ** level));             // ... plus the prefix before it
+        formed.set(end, [x, row]);
+      }
+      nodes.push(node(x, row, `S_${end}`));
+    }
+    edges.push(`<g ${on(row)}>${lines.join('')}</g>`);
+  }
+
+  const tex = (body) => `\\(\\displaystyle ${body}\\)`;
+
+  Deck.slide({
+    id: 'scans',
+    title: 'Theoretical parallelism: scans',
+    steps: DOWN + DEPTH - 1,
+    html: `
+      <h2>Theoretical parallelism: scans</h2>
+
+      <p>Assuming parallelism, sum over ${tex('T')} elements only needs ${tex(String.raw`\log T`)} time!</p>
+
+      <div class="tree" style="width:${W}px; height:${H}px"
+           aria-label="Eight elements are added in pairs, level by level, up to their total; a second pass of the same depth above it combines those partial sums into every prefix sum S_1 to S_8">
+        <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${edges.join('')}</svg>
+        ${nodes.join('')}
+      </div>
+    `,
+    css: `
+      #scans h2 { margin-bottom: 24px; }
+      #scans p { margin: 0; color: var(--ink); }
+
+      #scans .tree { position: relative; flex: none; margin-top: 28px; }
+      #scans .tree svg { display: block; overflow: visible; }
+      #scans .tree path { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+      #scans .node { position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center;
+        box-sizing: border-box; min-width: 46px; height: ${NODE}px; padding: 0 9px; border: 1.25px solid rgb(var(--rgb-x) / 0.28);
+        border-radius: ${NODE / 2}px; background: #fff; font-size: 17px; color: var(--ink); white-space: nowrap; }
+      #scans .node mjx-container { margin: 0; }
+
+      /* dashed: a sum from the upward pass, used again on the way down */
+      #scans .tree g path.reuse { stroke-dasharray: 3 5; stroke-opacity: 0.6; }
+
+      /* each click adds a level: its edges draw upwards, then its nodes appear */
+      #scans .tree g path { stroke-dasharray: 1 1; transition: stroke-dashoffset 0.4s var(--ease); }
+      #scans .tree g:not(.is-shown) path { stroke-dashoffset: 1; }
+      #scans .tree .node:not(.leaf).is-shown { transition-delay: 0.25s; }
+    `,
+  });
+})();
+</script>
+    <script>
+// pages.md § [titleless scans 2] (no on-slide title): the recurrence S_t = S_(t-1) A_t + B_t scans like
+// the sum on the previous page, because two steps compose into one of the same form.
+// Steps: 0 = "Similarly, ..."; 1-3 = the two-step derivation, one line per click; 4 = the derivation
+//        folds away and the composition rule takes its place; 5-8 = the upward half of the tree over the
+//        step maps f_1 ... f_8, one level per click from the leaves; 9 = the requirements; 10 = which
+//        variants meet them; 11 = the cost of the scan (with its footnote); 12 = of the sequential run.
+// Type: 25px text, the rule larger, the bullet and notes smaller. The rule and the tree are centred; the
+// rest hangs left: requirements, then a bullet with the costs grouped under it. Footnote at the foot.
+// Colours: ink, plus one for the A element and one for the B element of (A, B) (palette scanA, scanB),
+// by the role a term plays: the composed B is B-coloured as a whole, A_(t+1) inside it included. The
+// scan's memory cost is maroon and bold.
+(() => {
+  const DERIVE = 1;                    // three lines, one click each
+  const RULE = DERIVE + 3;
+
+  // ---- the tree (design px), drawn like the upward pass on the previous page ----
+  const W = 1088;
+  const T = 8;
+  const DEPTH = Math.log2(T);
+  const RISE = 48;                     // between levels
+  const NODE = 30;                     // node height
+  const STEP = 136;                    // between leaves
+  const FIRST = (W - (T - 1) * STEP) / 2; // x of the first leaf (the tree is centred)
+  const H = DEPTH * RISE + NODE;
+  const TREE = RULE + 1;               // one click per level
+  const REQUIRE = TREE + DEPTH + 1;
+  const COVERS = REQUIRE + 1;
+  const STATS = COVERS + 1;            // one click per row
+
+  const xAt = (level, j) => FIRST + STEP * (j * 2 ** level + (2 ** level - 1) / 2);
+  const yAt = (level) => H - NODE / 2 - level * RISE;
+  const on = (level) => `data-step="${TREE + level}" data-anim="fade"`;
+  // f_b after ... after f_a
+  const composed = (a, b) => {
+    if (a === b) return `f_${a}`;
+    return b === a + 1 ? `f_${b} \\circ f_${a}` : `f_${b} \\circ \\cdots \\circ f_${a}`;
+  };
+  const edges = [];
+  const nodes = [];
+  for (let level = 0; level <= DEPTH; level++) {
+    const lines = [];
+    for (let j = 0; j < T / 2 ** level; j++) {
+      const x = xAt(level, j);
+      const y = yAt(level);
+      if (level) {
+        for (const child of [2 * j, 2 * j + 1]) {
+          lines.push(`<path pathLength="1" d="M${xAt(level - 1, child)} ${yAt(level - 1) - NODE / 2}L${x} ${y + NODE / 2}" />`);
+        }
+      }
+      const first = j * 2 ** level + 1;
+      nodes.push(`<div class="node${level ? '' : ' leaf'}" ${on(level)} style="left:${x}px; top:${y}px">\\(${composed(first, first + 2 ** level - 1)}\\)</div>`);
+    }
+    if (level) edges.push(`<g ${on(level)}>${lines.join('')}</g>`);
+  }
+
+
+  const tex = (body) => `\\(\\displaystyle ${body}\\)`;
+  // a term playing the role of the A element / the B element
+  const asA = (body) => String.raw`\class{as-a}{${body}}`;
+  const asB = (body) => String.raw`\class{as-b}{${body}}`;
+  const At = asA('A_t');
+  const Bt = asB('B_t');
+  const An = asA('A_{t+1}');           // n: next
+  const Bn = asB('B_{t+1}');
+  const A = asA(String.raw`A_t A_{t+1}`);            // the composed pair
+  const B = asB(String.raw`B_t A_{t+1} + B_{t+1}`);
+  const line = (step, body) => `<div class="row" data-step="${step}">${tex(`{} = ${body}`)}</div>`;
+
+  // one row of the cost comparison. All rows share one grid, with the math and the word after it in
+  // separate columns, so that names, bounds, "time" and "memory" each line up.
+  const math = (body) => `\\(${body}\\)`;
+  const cost = (step, name, [time, mark = ''], memory, memoryClass = '') => [
+    ['name theme', name],
+    ['bound', math(time)],
+    ['word', `time${mark}`],
+    [`bound ${memoryClass}`, math(memory)],
+    [`word ${memoryClass}`, 'memory'],
+  ].map(([cls, body]) => `<span class="${cls}" data-step="${step}" data-anim="fade">${body}</span>`).join('');
+
+  Deck.slide({
+    id: 'scan-composition',
+    title: 'Theoretical parallelism: composing steps',
+    steps: STATS + 1,
+    html: `
+      <p>Similarly, computing prefix over linear transitions ${tex(String.raw`S_t = S_{t-1} ${At} + ${Bt}`)} is ${tex(String.raw`\log T`)}</p>
+
+      <div class="chain">
+        <div class="lhs" data-step="${DERIVE}">${tex('S_{t+1}')}</div>
+        <div>
+          ${line(DERIVE, String.raw`S_t ${An} + ${Bn}`)}
+          ${line(DERIVE + 1, String.raw`(S_{t-1} ${At} + ${Bt}) ${An} + ${Bn}`)}
+          ${line(DERIVE + 2, String.raw`S_{t-1} (${A}) + (${B})`)}
+        </div>
+      </div>
+
+      <div class="rule" data-step="${RULE}">
+        <div>${tex(String.raw`(${An}, ${Bn}) \circ (${At}, ${Bt}) = \big(${A},\; ${B}\big)`)}</div>
+      </div>
+
+      <div class="tree" style="width:${W}px; height:${H}px"
+           aria-label="The maps f_1 to f_8 are composed in neighbouring pairs, level by level, into one map, in log T steps">
+        <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${edges.join('')}</svg>
+        ${nodes.join('')}
+      </div>
+
+      <p class="require" data-step="${REQUIRE}">First-principles reqs: <span class="theme">compact description</span> that's <span class="theme">closed under composition</span>.</p>
+
+      <ul class="covers" data-step="${COVERS}">
+        <li>all linear-update attn variants are scan-parallelizable. <span class="aside">nonlinearity has gradient interactions!</span>
+          <div class="costs">
+            ${cost(STATS, 'scan', [String.raw`O(d^3 \log T)`, '<sup>*</sup>'], 'O(d^2 T)', 'costly')}
+            ${cost(STATS + 1, 'sequential', ['O(d^3 T)'], 'O(d^2)')}
+          </div>
+        </li>
+      </ul>
+      <p class="footnote" data-step="${STATS}" data-anim="fade"><sup>*</sup>sequential matmul; dense transitions</p>
+    `,
+    css: `
+      #scan-composition p { margin: 0; font-size: 25px; color: var(--ink); }
+
+      /* the derivation gives up its room to the rule */
+      #scan-composition .chain { flex: none; display: flex; justify-content: center; align-items: flex-start; height: 144px; margin-top: 24px;
+        overflow: hidden; font-size: 28px; color: var(--ink); white-space: nowrap;
+        transition: height 0.7s var(--ease), opacity 0.35s var(--ease); }
+      #scan-composition [data-composed] .chain { height: 0; opacity: 0; }
+      #scan-composition .lhs, #scan-composition .row { display: flex; align-items: center; height: 48px; }
+      #scan-composition .lhs { margin-right: 0.28em; }
+
+      #scan-composition .rule > div { text-align: center; font-size: 28px; color: var(--ink); white-space: nowrap; }
+
+      #scan-composition .tree { position: relative; flex: none; margin-top: 34px; }
+      #scan-composition .tree svg { display: block; overflow: visible; }
+      #scan-composition .tree path { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+      #scan-composition .node { position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center;
+        box-sizing: border-box; min-width: 46px; height: ${NODE}px; padding: 0 9px; border: 1.25px solid rgb(var(--rgb-x) / 0.28);
+        border-radius: ${NODE / 2}px; background: #fff; font-size: 16px; color: var(--ink); white-space: nowrap; }
+      #scan-composition .node mjx-container { margin: 0; }
+      /* each click adds a level: its edges draw upwards, then its nodes appear */
+      #scan-composition .tree g path { stroke-dasharray: 1 1; transition: stroke-dashoffset 0.4s var(--ease); }
+      #scan-composition .tree g:not(.is-shown) path { stroke-dashoffset: 1; }
+      #scan-composition .tree .node:not(.leaf).is-shown { transition-delay: 0.25s; }
+
+      #scan-composition p.require { margin-top: 46px; }
+      #scan-composition ul.covers { margin: 16px 0 0; font-size: 22px; color: var(--ink); }
+      #scan-composition ul.covers li { margin: 0; }
+      #scan-composition .aside { margin-left: 10px; font-size: 17px; color: var(--muted); white-space: nowrap; }
+
+      #scan-composition .costs { display: grid; grid-template-columns: repeat(5, max-content); align-items: baseline;
+        row-gap: 8px; margin-top: 16px; white-space: nowrap; }
+      #scan-composition .costs .bound { padding-left: 44px; }
+      #scan-composition .costs .word { padding-left: 0.4em; }
+      #scan-composition .costs .costly { color: var(--c-maroon); }
+      #scan-composition .costs .word.costly { font-weight: 700; }   /* the words are bold, the math is not */
+      #scan-composition p.footnote { position: absolute; left: 96px; bottom: 26px; font-size: 15px; color: var(--muted); }
+
+      #scan-composition .as-a { fill: var(--c-scanA); stroke: var(--c-scanA); }
+      #scan-composition .as-b { fill: var(--c-scanB); stroke: var(--c-scanB); }
+    `,
+    setup({ el, onStep }) {
+      onStep(({ step }) => el.toggleAttribute('data-composed', step >= RULE));
+    },
   });
 })();
 </script>
