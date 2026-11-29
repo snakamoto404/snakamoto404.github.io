@@ -1,0 +1,2033 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Linear attention variants</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+    <style>
+/*
+ * Deck chrome + shared slide design system. Slide-specific CSS belongs in that
+ * slide's own file (the `css` field), scoped with #<slide-id>.
+ */
+
+:root {
+  /* palette: navy blue */
+  --theme: #24508f;
+  --theme-strong: #183a6b;
+  --theme-soft: #eaf0f8;
+  --ink: #1b2232;
+  --text: #2c3445;
+  --muted: #6b7489;
+  --background: #ffffff;
+  --deck-bg: #eceef2;
+
+  --font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  /* design-px tokens (1280 x 720 canvas) */
+  --pad-x: 96px;
+  --pad-top: 80px;
+  --pad-bottom: 80px;
+}
+
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--font);
+  font-feature-settings: "cv11", "ss01";
+  color: var(--text);
+  background: var(--deck-bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button { font: inherit; cursor: pointer; }
+button:disabled { cursor: default; }
+button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
+
+/* ---------- shell ---------- */
+.deck { position: fixed; inset: 0; }
+.deck:not([data-ready]) { visibility: hidden; }
+.deck[data-settling] .slide { transition: none !important; }
+
+.deck-track { position: absolute; inset: 0; }
+
+/* ---------- slide canvas (1280 x 720 design px) ---------- */
+.slide-frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--background);
+}
+
+.slide-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1280px;
+  height: 720px;
+  padding: var(--pad-top) var(--pad-x) var(--pad-bottom);
+  display: flex;
+  flex-direction: column;
+  transform: scale(var(--slide-scale, 1));
+  transform-origin: 0 0;
+  font-size: 26px;
+  line-height: 1.5;
+}
+
+
+/* ---------- present view ---------- */
+.deck[data-view='present'] .slide {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.3s var(--ease), visibility 0s linear 0.3s;
+}
+.deck[data-view='present'] .slide[data-active] {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 0.3s var(--ease);
+}
+.deck[data-view='present'] .slide-frame { width: min(100vw, calc(100svh * 16 / 9)); }
+
+/* ---------- scroll view: pages stacked top to bottom ---------- */
+.deck[data-view='scroll'] .deck-track {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 56px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.deck[data-view='scroll'] .slide { flex: none; }
+.deck[data-view='scroll'] .slide-frame {
+  width: min(calc(100vw - 24px), 1200px);
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgb(27 34 50 / 0.06), 0 1px 2px rgb(27 34 50 / 0.04), 0 12px 32px -12px rgb(27 34 50 / 0.12);
+}
+
+/* ---------- controls ---------- */
+/* .slide-nav: per page, bottom-right of the page (both views).
+   .deck-controls: fixed, bottom-right of the window (scroll view only). */
+.slide-nav,
+.deck-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 0 0 1px rgb(27 34 50 / 0.06), 0 4px 14px -6px rgb(27 34 50 / 0.18);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  opacity: 0.55;
+  transition: opacity 0.2s var(--ease);
+}
+.slide-nav { position: absolute; right: 10px; bottom: 10px; z-index: 2; }
+.deck-controls { position: fixed; right: 14px; bottom: 12px; z-index: 10; opacity: 0.85; }
+.slide-frame:hover .slide-nav,
+.slide-nav:focus-within,
+.deck-controls:hover,
+.deck-controls:focus-within { opacity: 1; }
+
+.deck[data-view='present'] .deck-controls,
+.deck[data-view='scroll'] .slide-nav [data-nav='view'],
+.deck[data-view='scroll'] .slide:not([data-has-steps]) .slide-nav { display: none; }
+
+.deck-counter { padding: 0 4px 0 10px; font-variant-numeric: tabular-nums; color: var(--muted); }
+
+.deck-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  transition: background 0.15s var(--ease);
+}
+.deck-btn:hover:not(:disabled) { background: var(--theme-soft); color: var(--theme-strong); }
+.deck-btn:disabled { opacity: 0.3; }
+.deck-btn svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+
+
+/* ---------- step fragments ---------- */
+.slide [data-step],
+.slide [data-step-out] { transition: opacity 0.5s var(--ease), transform 0.5s var(--ease); }
+.slide [data-step]:not(.is-shown),
+.slide [data-step-out]:not(.is-shown) { opacity: 0; pointer-events: none; }
+.slide [data-step]:not(.is-shown):not([data-anim='fade']) { transform: translateY(14px); }
+
+/* Instant state changes: scroll view, stepping back into a slide, first paint. */
+.slide[data-instant] * {
+  transition: none !important;
+  animation-duration: 0s !important;
+}
+
+/* ---------- typography ---------- */
+.slide-canvas h1,
+.slide-canvas h2,
+.slide-canvas h3 { color: var(--ink); font-weight: 700; text-wrap: balance; }
+.slide-canvas h1 { margin: 0 0 24px; font-size: 80px; line-height: 1.02; letter-spacing: -0.035em; }
+.slide-canvas h2 { margin: 0 0 40px; font-size: 46px; line-height: 1.1; letter-spacing: -0.025em; }
+.slide-canvas h3 { margin: 0 0 16px; font-size: 30px; letter-spacing: -0.015em; }
+.slide-canvas p { margin: 0 0 0.6em; }
+.slide-canvas strong { color: var(--ink); font-weight: 650; }
+.slide-canvas a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+
+/* bullets: small rounded squares in the theme colour */
+.slide-canvas ul { margin: 0; padding: 0; list-style: none; }
+.slide-canvas ul > li { position: relative; margin: 0 0 12px; padding-left: 30px; }
+.slide-canvas ul > li::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 0.62em;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--theme);
+}
+.slide-canvas ol { margin: 0; padding-left: 1.2em; }
+
+/* ---------- shared components ---------- */
+.muted { color: var(--muted); }
+/* citation link after a heading: Last name, venue year */
+.slide-canvas h2 .cite { margin-left: 14px; font-size: 20px; font-weight: 500; letter-spacing: 0; color: var(--muted); }
+.slide-canvas h2 .cite:hover { color: var(--ink); }
+/* pages.md "<...>" = theme colour + bold */
+.theme { color: var(--theme); font-weight: 700; }
+
+.slide[data-layout='center'] .slide-canvas {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+</style>
+    <script>
+      window.MathJax = {
+        tex: {
+          inlineMath: [['\\(', '\\)'], ['$', '$']],
+          displayMath: [['\\[', '\\]'], ['$$', '$$']],
+        },
+        svg: { fontCache: 'global' },
+      };
+    </script>
+    <script>
+/*
+ * One colour per symbol, deck-wide. This file is the only place these hex values live.
+ *   TeX   \cq{q_t}  \ck{k_t}  \cv{v_t}  \ca{\alpha_t}  \cb{\beta_t}  \cg{\nabla \mathcal{L}_t}
+ *         wrap the whole object that stands for the symbol: \cv{|v_t\rangle}, \ca{\mathrm{Diag}(\alpha_t)}
+ *   CSS   var(--c-q), or rgb(var(--rgb-q) / 0.5) for translucent fills
+ * Inputs x, outputs o and the state S are black: their TeX needs no macro, their cells use --rgb-x.
+ * Load after the window.MathJax config and before MathJax itself.
+ */
+(() => {
+  const PALETTE = {
+    q: '#a38300',     // query: dark yellow
+    k: '#24508f',     // key: navy blue (the theme colour)
+    v: '#667a1e',     // value: olive green
+    a: '#a51c30',     // forget gate alpha: Harvard crimson
+    b: '#86198f',     // write strength beta: purple (deep, to stay apart from erase)
+    x: '#111111',     // inputs x, outputs o, state S: black
+    g: '#24508f',     // gradient term: the theme colour
+    erase: '#7c5ce6', // "erase the content in the subspace": violet
+    write: '#d9469a', // "write into the subspace": pink
+    mem1: '#0f766e',  // memory 1 of a mixture of memories: teal
+    mem2: '#d97706',  // memory 2: orange
+    mem3: '#2f86d6',  // memory 3: sky blue
+  };
+  const tex = (window.MathJax.tex ||= {});
+  tex.macros ||= {};
+  for (const [name, hex] of Object.entries(PALETTE)) {
+    const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(' ');
+    document.documentElement.style.setProperty(`--c-${name}`, hex);
+    document.documentElement.style.setProperty(`--rgb-${name}`, rgb);
+    // "##" is a literal "#" inside a macro body
+    if (name.length === 1) tex.macros[`c${name}`] = [`{\\color{#${hex}}{#1}}`, 1];
+  }
+})();
+</script>
+    <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
+  </head>
+  <body>
+    <div class="deck" data-deck data-view="present">
+      <div class="deck-track" data-deck-track></div>
+
+      <!-- scroll view only: current page / total + back to presenting -->
+      <nav class="deck-controls" aria-label="Deck">
+        <span class="deck-counter" data-deck-counter aria-live="polite"></span>
+        <button type="button" class="deck-btn" data-deck-action="view" aria-label="Present" title="Present (v)">
+          <svg class="deck-icon-present" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3" width="13" height="8.5" rx="0.8" /><path d="M8 11.5V14M5.5 14h5" /></svg>
+        </button>
+      </nav>
+    </div>
+
+    <script>
+/*
+ * Deck engine. Slides register themselves with Deck.slide({...}) (see slides/*.js);
+ * index.html then calls Deck.mount(). Works from file:// — no server, no build.
+ *
+ * Two views over the same DOM:
+ *   present (default) — one slide at a time; steps animate.
+ *   scroll            — every page at its final state, stacked top to bottom.
+ */
+(() => {
+  const DESIGN_WIDTH = 1280;
+  const NEXT_KEYS = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ']);
+  const PREV_KEYS = new Set(['ArrowLeft', 'ArrowUp', 'PageUp']);
+  const defs = [];
+
+  const ICON_PAGES = '<svg class="deck-icon-pages" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="1.5" width="9" height="5.5" rx="0.8" /><rect x="3.5" y="9" width="9" height="5.5" rx="0.8" /></svg>';
+  // Per-page controls: view toggle (present view only) + prev / next step.
+  const PAGE_NAV = `
+    <button type="button" class="deck-btn" data-nav="view" aria-label="Show all pages" title="All pages (v)">${ICON_PAGES}</button>
+    <button type="button" class="deck-btn" data-nav="prev" aria-label="Previous"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" /></svg></button>
+    <button type="button" class="deck-btn" data-nav="next" aria-label="Next"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" /></svg></button>`;
+
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+  /**
+   * Register a slide (call order = page order, i.e. the <script> order in index.html).
+   * @param {object} def
+   * @param {string} def.id        unique, used as the section id; prefix your CSS with #id
+   * @param {string} [def.title]
+   * @param {string} def.html      slide markup; use String.raw`...` so TeX backslashes survive
+   * @param {string} [def.css]     extra CSS, injected once (scope it with #id)
+   * @param {number} [def.steps]   step count for scripted animation (data-step values count too)
+   * @param {'default'|'center'} [def.layout]
+   * @param {(api: {el: HTMLElement, slide: HTMLElement, onStep: Function}) => void} [def.setup]
+   */
+  function slide(def) {
+    defs.push(def);
+  }
+
+  function countSteps(el, declared) {
+    let steps = Number(declared) || 0;
+    for (const node of el.querySelectorAll('[data-step], [data-step-out]')) {
+      steps = Math.max(steps, Number(node.dataset.step) || 0, Number(node.dataset.stepOut) || 0);
+    }
+    return steps;
+  }
+
+  function applyFragments(el, step) {
+    for (const node of el.querySelectorAll('[data-step], [data-step-out]')) {
+      const from = Number(node.dataset.step) || 0;
+      const until = node.dataset.stepOut ? Number(node.dataset.stepOut) : Infinity;
+      node.classList.toggle('is-shown', from <= step && step < until);
+    }
+  }
+
+  function buildSlide(def, i, track) {
+    const section = document.createElement('section');
+    section.className = 'slide';
+    section.id = def.id || `slide-${i + 1}`;
+    section.dataset.layout = def.layout || 'default';
+    section.setAttribute('aria-roledescription', 'slide');
+    section.setAttribute('aria-label', def.title || `Slide ${i + 1}`);
+
+    const frame = document.createElement('div');
+    frame.className = 'slide-frame';
+    const canvas = document.createElement('div');
+    canvas.className = 'slide-canvas';
+    canvas.innerHTML = def.html || '';
+    const nav = document.createElement('nav');
+    nav.className = 'slide-nav';
+    nav.setAttribute('aria-label', 'Page controls');
+    nav.innerHTML = PAGE_NAV;
+    frame.append(canvas, nav);
+    section.append(frame);
+    track.append(section);
+
+    const steps = countSteps(section, def.steps);
+    section.toggleAttribute('data-has-steps', steps > 0);
+    const navButtons = { prev: nav.querySelector('[data-nav="prev"]'), next: nav.querySelector('[data-nav="next"]') };
+    return { def, el: section, frame, canvas, navButtons, listeners: [], steps, state: null };
+  }
+
+  function mount(root = document.querySelector('[data-deck]')) {
+    const track = root.querySelector('[data-deck-track]');
+    const slides = defs.map((def, i) => buildSlide(def, i, track));
+    if (!slides.length) return;
+
+    const css = defs.map((d) => d.css).filter(Boolean).join('\n');
+    if (css) document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
+
+    // One broken slide must not take the deck down.
+    for (const s of slides) {
+      if (!s.def.setup) continue;
+      try {
+        s.def.setup({ el: s.canvas, slide: s.el, onStep: (cb) => s.listeners.push(cb) });
+      } catch (error) {
+        console.error(`[deck] setup failed for #${s.el.id}`, error);
+      }
+    }
+
+    const last = slides.length - 1;
+    const viewButton = root.querySelector('[data-deck-action="view"]');
+    const counter = root.querySelector('[data-deck-counter]');
+
+    let view = 'present';
+    let index = 0;
+    let step = 0;
+
+    // --- scaling: the 1280x720 canvas is scaled to its frame ---------------
+    const resizer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        entry.target.style.setProperty('--slide-scale', String(entry.contentRect.width / DESIGN_WIDTH));
+      }
+    });
+    slides.forEach((s) => resizer.observe(s.frame));
+
+    // --- state --------------------------------------------------------------
+    function setState(i, slideStep, active, instant) {
+      const s = slides[i];
+      const state = { step: slideStep, steps: s.steps, active, view, instant };
+      if (instant) {
+        s.el.setAttribute('data-instant', '');
+        requestAnimationFrame(() => requestAnimationFrame(() => s.el.removeAttribute('data-instant')));
+      }
+      s.state = state;
+      applyFragments(s.el, slideStep);
+      for (const cb of s.listeners) {
+        try {
+          cb(state);
+        } catch (error) {
+          console.error(`[deck] onStep failed for #${s.el.id}`, error);
+        }
+      }
+    }
+
+    // Present view: arrows walk the whole deck. Scroll view: each page's arrows
+    // step only that page's animation.
+    function updateNav(i) {
+      const s = slides[i];
+      const current = s.state?.step ?? 0;
+      const atDeckEdge = view === 'present';
+      s.navButtons.prev.disabled = current === 0 && (!atDeckEdge || i === 0);
+      s.navButtons.next.disabled = current === s.steps && (!atDeckEdge || i === last);
+    }
+
+    function updateChrome() {
+      if (counter) counter.textContent = `${index + 1} / ${slides.length}`;
+      if (view === 'present') updateNav(index);
+      else slides.forEach((_, i) => updateNav(i));
+    }
+
+    function updateUrl() {
+      const url = new URL(location.href);
+      if (view === 'scroll') url.searchParams.set('view', 'scroll');
+      else url.searchParams.delete('view');
+      url.hash = String(index + 1);
+      try {
+        history.replaceState(null, '', url);
+      } catch {
+        /* some browsers refuse replaceState on file:// */
+      }
+    }
+
+    function show(i, slideStep, instant) {
+      i = clamp(i, 0, last);
+      slideStep = clamp(slideStep, 0, slides[i].steps);
+      const previous = index;
+      index = i;
+      step = slideStep;
+      if (previous !== i) {
+        slides[previous].el.removeAttribute('data-active');
+        setState(previous, slides[previous].state?.step ?? 0, false, true);
+      }
+      slides[i].el.setAttribute('data-active', '');
+      setState(i, slideStep, true, instant);
+      updateChrome();
+      updateUrl();
+    }
+
+    function next() {
+      if (step < slides[index].steps) show(index, step + 1, false);
+      else if (index < last) show(index + 1, 0, true);
+    }
+
+    function prev() {
+      if (step > 0) show(index, step - 1, false);
+      else if (index > 0) show(index - 1, slides[index - 1].steps, true);
+    }
+
+    function setView(nextView, at = index) {
+      view = nextView;
+      root.dataset.view = view;
+      index = clamp(at, 0, last);
+      if (view === 'scroll') {
+        slides.forEach((s, i) => {
+          s.el.removeAttribute('data-active');
+          setState(i, s.steps, false, true);
+        });
+        requestAnimationFrame(() => slides[index].el.scrollIntoView({ block: 'center' }));
+        updateChrome();
+        updateUrl();
+      } else {
+        show(index, 0, true);
+      }
+    }
+
+    // Scroll view: remember the page nearest the centre, so presenting resumes there.
+    let scrollFrame = 0;
+    track.addEventListener('scroll', () => {
+      if (view !== 'scroll' || scrollFrame) return;
+      scrollFrame = requestAnimationFrame(() => {
+        scrollFrame = 0;
+        const box = track.getBoundingClientRect();
+        const centre = box.top + box.height / 2;
+        let best = index;
+        let bestDistance = Infinity;
+        slides.forEach((s, i) => {
+          const r = s.el.getBoundingClientRect();
+          const d = Math.abs(r.top + r.height / 2 - centre);
+          if (d < bestDistance) [best, bestDistance] = [i, d];
+        });
+        if (best !== index) {
+          index = best;
+          updateChrome();
+          updateUrl();
+        }
+      });
+    });
+
+    // --- input --------------------------------------------------------------
+    viewButton?.addEventListener('click', () => setView(view === 'present' ? 'scroll' : 'present'));
+
+    track.addEventListener('click', (event) => {
+      const button = event.target.closest?.('[data-nav]');
+      if (!button) return;
+      const i = slides.findIndex((s) => s.el.contains(button));
+      const action = button.dataset.nav;
+      if (action === 'view') return setView(view === 'present' ? 'scroll' : 'present', i);
+      if (view === 'present') return action === 'next' ? next() : prev();
+      const s = slides[i];
+      const target = clamp(s.state.step + (action === 'next' ? 1 : -1), 0, s.steps);
+      if (target !== s.state.step) setState(i, target, false, false);
+      updateNav(i);
+    });
+
+    track.addEventListener('dblclick', (event) => {
+      if (view !== 'scroll' || event.target.closest?.('.slide-nav')) return;
+      const i = slides.findIndex((s) => s.el.contains(event.target));
+      if (i >= 0) setView('present', i);
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      if (target.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+
+      if (event.key === 'v') return setView(view === 'present' ? 'scroll' : 'present');
+      if (event.key === 'f') {
+        if (document.fullscreenElement) document.exitFullscreen();
+        else root.requestFullscreen?.();
+        return;
+      }
+      if (view !== 'present') return;
+      if (event.key === ' ' && target.closest?.('button')) return; // the button's own click handles it
+      if (NEXT_KEYS.has(event.key)) next();
+      else if (PREV_KEYS.has(event.key)) prev();
+      else if (event.key === 'Home') show(0, 0, true);
+      else if (event.key === 'End') show(last, slides[last].steps, true);
+      else return;
+      event.preventDefault();
+    });
+
+    let touchX = 0;
+    let touchY = 0;
+    track.addEventListener('touchstart', (e) => {
+      touchX = e.touches[0].clientX;
+      touchY = e.touches[0].clientY;
+    }, { passive: true });
+    track.addEventListener('touchend', (e) => {
+      if (view !== 'present') return;
+      const dx = e.changedTouches[0].clientX - touchX;
+      const dy = e.changedTouches[0].clientY - touchY;
+      if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy)) return;
+      if (dx < 0) next();
+      else prev();
+    });
+
+    window.addEventListener('hashchange', () => {
+      const page = Number(location.hash.slice(1));
+      if (!page || page - 1 === index) return;
+      if (view === 'present') show(page - 1, 0, true);
+      else setView('scroll', page - 1);
+    });
+
+    // --- boot ---------------------------------------------------------------
+    const params = new URLSearchParams(location.search);
+    root.setAttribute('data-settling', ''); // no fade on first paint
+    setView(params.get('view') === 'scroll' ? 'scroll' : 'present', (Number(location.hash.slice(1)) || 1) - 1);
+    root.setAttribute('data-ready', '');
+    requestAnimationFrame(() => requestAnimationFrame(() => root.removeAttribute('data-settling')));
+  }
+
+  window.Deck = { slide, mount };
+})();
+</script>
+    <script>
+/*
+ * StateStream: the recurrent "state matrix" diagram shared by the linear-attention family of slides.
+ *
+ *   const w = StateStream.create({ id: 'my-slide', firstStep: 9 });
+ *   Deck.slide({ id: 'my-slide', steps: w.lastStep, html: `... ${w.html} ...`, css: `... ${w.css}`, setup: w.setup });
+ *
+ * One click per phase, tokens t = demoT..lastT. Phases per token:
+ *   arrive  x_t arrives; the previous S_t slides over into the S_{t-1} slot
+ *   born    x_t -> v_t, k_t, q_t (and the gate vector, if `gate`)
+ *   gate    (only if `gate`) the gate moves next to S_{t-1} and decays it:
+ *             gate: 'rows' -> alpha_t column left of S_{t-1}, scales each v (row) dimension: Diag(alpha_t) S_{t-1}
+ *             gate: 'cols' -> gate row above S_{t-1}, scales each k (column) dimension: S_{t-1} Diag(g)
+ *   outer   v_t, k_t move into the outer product |v_t><k_t|
+ *   add     S_{t-1} + |v_t><k_t| = S_t
+ *   read    (unless readout: false) q_t moves above o_t; o_t = S_t q_t (boxed: the output)
+ *
+ * The widget root is `.recurrent`; position it from the slide's own CSS (e.g. absolute, top-right).
+ * Colours come from deck/palette.js (the gate uses alpha's); x_t, o_t and the state are black.
+ */
+(() => {
+  function create(options) {
+    const {
+      id,                 // slide id (CSS scope)
+      firstStep,          // slide step at which the widget appears (phase 0 of the first token)
+      demoT = 3,          // first token walked through (S_{t-1} already non-empty)
+      lastT = 8,          // last token walked through
+      gate = false,       // false | 'rows' (decay v dims) | 'cols' (decay k dims); true = 'cols'
+      gateLabel,          // TeX for the gate vector (default: \alpha_t for rows, 1-\lambda for cols)
+      readout = true,     // false: stop at S_t (no q_t, no o_t)
+      equations = [],     // [{ phase, tex, hot: [phases] }] shown top-right, revealed at that phase of the first token
+      ariaLabel = 'Recurrent state update',
+    } = options;
+
+    const AXIS = gate === true ? 'cols' : gate || null;
+    const GATE_TEX = gateLabel || (AXIS === 'rows' ? String.raw`\alpha_t` : String.raw`1-\lambda`);
+    const PHASES = ['arrive', 'born', ...(AXIS ? ['gate'] : []), 'outer', 'add', ...(readout ? ['read'] : [])];
+    const at = (name) => PHASES.indexOf(name);
+    const lastStep = firstStep + (lastT - demoT + 1) * PHASES.length - 1;
+
+    // ---- geometry (design px) ----
+    const D = 4;
+    const CELL = 17;
+    const GAP = 4;
+    const P = CELL + GAP;
+    const sp = (n) => n * P - GAP;
+    const M = sp(D);
+    const Y0 = 190;                 // bottom row: S_{t-1} + |v><k| = S_t, o_t
+    const YA = Y0 - 150;            // birth row: x_t -> v_t, k_t, q_t (, gate)
+    const BORN = ['v', 'k', ...(readout ? ['q'] : []), ...(AXIS ? ['g'] : [])];
+    const G = { x: { x: 0, y: YA }, prev: { x: AXIS === 'rows' ? CELL + 6 : 0, y: Y0 } };
+    const BORN_GAP = AXIS === 'cols' ? 26 : 16;  // the wider '1 - lambda' label needs room
+    BORN.forEach((name, i) => { G[name] = { x: 56 + i * (CELL + BORN_GAP), y: YA }; });
+    G.gRow = { x: G.prev.x, y: Y0 - 6 - CELL };   // 'cols': gate row above S_{t-1}
+    G.gCol = { x: 0, y: Y0 };                     // 'rows': gate column left of S_{t-1}
+    G.plus = { x: G.prev.x + M, w: 28 };
+    G.vCol = { x: G.plus.x + G.plus.w, y: Y0 };
+    G.outer = { x: G.vCol.x + CELL + 6, y: Y0 };
+    G.kRow = { x: G.outer.x, y: Y0 - 6 - CELL };
+    G.eq = { x: G.outer.x + M, w: 28 };
+    G.cur = { x: G.eq.x + G.eq.w, y: Y0 };
+    G.o = { x: G.cur.x + M + 14, y: Y0 };
+    G.qCol = { x: G.o.x, y: Y0 - 6 - M };
+    const W = readout ? G.o.x + CELL + 30 : G.cur.x + M;
+    const H = Y0 + M + 28;
+
+    const centre = (b, w, h) => [b.x + w / 2, b.y + h / 2];
+    const offset = (from, to) => [to[0] - from[0], to[1] - from[1]];
+    const FLY = {
+      v: { phase: 'outer', home: offset(centre(G.v, CELL, M), centre(G.vCol, CELL, M)), rot: 0 },
+      k: { phase: 'outer', home: offset(centre(G.k, CELL, M), centre(G.kRow, M, CELL)), rot: -90 },
+    };
+    if (readout) FLY.q = { phase: 'read', home: offset(centre(G.q, CELL, M), centre(G.qCol, CELL, M)), rot: 0 };
+    if (AXIS === 'cols') FLY.g = { phase: 'gate', home: offset(centre(G.g, CELL, M), centre(G.gRow, M, CELL)), rot: -90 };
+    if (AXIS === 'rows') FLY.g = { phase: 'gate', home: offset(centre(G.g, CELL, M), centre(G.gCol, CELL, M)), rot: 0 };
+    const FROM_X = (b) => offset(centre(b, CELL, M), centre(G.x, CELL, M));
+
+    // ---- deterministic data ----
+    const T = lastT;
+    const vec = (t, kind) => Array.from({ length: D }, (_, d) => 0.2 + 0.8 * Math.abs(Math.sin(t * 3.7 + d * 1.9 + kind * 5.3)));
+    const tokens = (kind) => Array.from({ length: T + 1 }, (_, t) => vec(t, kind));
+    const xs = tokens(0);
+    const vs = tokens(1);
+    const ks = tokens(2);
+    const qs = tokens(3);
+    const gs = Array.from({ length: T + 1 }, (_, t) => Array.from({ length: D }, (_, d) => 0.45 + 0.5 * Math.abs(Math.sin(t * 2.3 + d * 1.7 + 9))));
+    const outer = (t) => vs[t].flatMap((vi) => ks[t].map((kj) => vi * kj));
+    const states = [Array(D * D).fill(0)];
+    const gated = [Array(D * D).fill(0)]; // gated[t] = S_{t-1} decayed along rows (v dims) or columns (k dims)
+    for (let t = 1; t <= T; t++) {
+      gated.push(states[t - 1].map((x, c) => x * gs[t][AXIS === 'rows' ? Math.floor(c / D) : c % D]));
+      const base = AXIS ? gated[t] : states[t - 1];
+      states.push(base.map((x, c) => x + outer(t)[c]));
+    }
+    const outputAt = (t) => Array.from({ length: D }, (_, r) => qs[t].reduce((acc, qj, c) => acc + states[t][r * D + c] * qj, 0));
+    const maxOf = (arrays) => Math.max(...arrays.flat());
+    const MAX_S = maxOf(states);
+    const MAX_OUTER = maxOf(Array.from({ length: T }, (_, i) => outer(i + 1)));
+    const MAX_O = maxOf(Array.from({ length: T }, (_, i) => outputAt(i + 1)));
+
+    // ---- markup ----
+    const from = (phase) => (phase ? ` data-from="${phase}"` : '');
+    const grid = (cls, b, rows, cols, phase) =>
+      `<div class="mat ${cls}"${from(phase)} style="left:${b.x}px; top:${b.y}px; --cols:${cols}">${'<i></i>'.repeat(rows * cols)}</div>`;
+    const cap = (x, y, tex, cls = '', phase) => `<div class="cap ${cls}"${from(phase)} style="left:${x}px; top:${y}px">${tex}</div>`;
+    const under = (b, w, y, tex, cls = '', phase) => cap(b.x + w / 2, y, tex, `center ${cls}`, phase);
+    const op = (g, text, phase, cls = '') => `<div class="op ${cls}"${from(phase)} style="left:${g.x}px; top:${Y0 + M / 2 - 12}px; width:${g.w}px">${text}</div>`;
+    const birthY = YA + M + 8;
+    const rowY = Y0 + M + 8;
+    const LABEL = {
+      v: String.raw`\(v_t\)`,
+      k: String.raw`\(k_t\)`,
+      q: String.raw`\(q_t\)`,
+      g: String.raw`\(${GATE_TEX}\)`,
+    };
+
+    const parts = [
+      grid('vec x', G.x, D, 1),
+      under(G.x, CELL, birthY, String.raw`\(x_t\)`),
+      `<div class="feed" data-from="born" style="left:${CELL + 8}px; top:${YA + M / 2 - 1}px; width:22px"></div>`,
+      ...BORN.map((n) => grid(`vec ${n} ghost`, G[n], D, 1, 'born')),
+      ...BORN.map((n) => under(G[n], CELL, birthY, LABEL[n], `c-${n}`, 'born')),
+      grid('state prev prev-part', G.prev, D, D),
+      under(G.prev, M, rowY, String.raw`\(S_{t-1}\)`, 'prev-part'),
+      ...(AXIS === 'cols' ? [cap(G.gRow.x - 8, G.gRow.y - 1, String.raw`\(${GATE_TEX}\)`, 'right c-g', 'gate')] : []),
+      ...(AXIS === 'rows' ? [under(G.gCol, CELL, rowY, String.raw`\(${GATE_TEX}\)`, 'c-g', 'gate')] : []),
+      op(G.plus, '+', 'outer'),
+      grid('outer', G.outer, D, D, 'outer'),
+      under(G.outer, M, rowY, String.raw`\(\cv{|v_t\rangle}\ck{\langle k_t|}\)`, '', 'outer'),
+      op(G.eq, '=', 'add'),
+      grid('state cur cur-part', G.cur, D, D, 'add'),
+      under(G.cur, M, rowY, String.raw`\(S_t\)`, 'cur-part', 'add'),
+      ...(readout ? [
+        grid('out o', G.o, D, 1, 'read'),
+        `<div class="final" data-from="read" style="left:${G.o.x - 5}px; top:${G.o.y - 5}px; width:${CELL + 10}px; height:${M + 10}px"></div>`,
+        cap(G.o.x + CELL + 8, Y0 + M / 2 - 9, String.raw`\(o_t\)`, '', 'read'),
+      ] : []),
+      // vectors that fly from the birth row into place (drawn last, on top)
+      ...BORN.map((n) => grid(`vec ${n} fly`, G[n], D, 1)),
+    ].join('');
+
+    const eqs = equations.length
+      ? `<div class="eqs">${equations
+          .map((e, i) => `<p class="eq" data-i="${i}" data-step="${firstStep + at(e.phase)}" data-anim="fade">${e.tex}</p>`)
+          .join('')}</div>`
+      : '';
+
+    const html = `
+      <div class="recurrent" data-step="${firstStep}" data-anim="fade" style="width:${W}px">
+        ${eqs}
+        <div class="stream" style="height:${H}px; --slide:${G.prev.x - G.cur.x}px" aria-label="${ariaLabel}">${parts}</div>
+      </div>`;
+
+    const S = `#${id} .recurrent`;
+    const css = `
+      ${S} .eqs { position: absolute; top: 0; right: 0; text-align: right; font-size: 22px; line-height: 1.5; color: var(--ink); }
+      ${S} .eqs p { margin: 0; transition: opacity 0.35s var(--ease); }
+      ${S} .eqs p.is-shown:not(.hot) { opacity: 0.55; }  /* highlight by dimming: symbols keep their colours */
+
+      ${S} .stream { position: relative; }
+      ${S} .stream > * { position: absolute; transition: opacity 0.45s var(--ease), color 0.35s var(--ease); }
+      ${S} .stream > .off { opacity: 0; }
+      ${S} .mat { display: grid; grid-template-columns: repeat(var(--cols), ${CELL}px); grid-auto-rows: ${CELL}px; gap: ${GAP}px; }
+      ${S} .mat i { border-radius: 4px; background: rgb(var(--c) / calc(0.14 + var(--a, 0) * 0.86)); transition: background-color 0.5s var(--ease); }
+      ${S} .vec.x, ${S} .out { --c: var(--rgb-x); }
+      ${S} .vec.v { --c: var(--rgb-v); }
+      ${S} .vec.k { --c: var(--rgb-k); }
+      ${S} .vec.q { --c: var(--rgb-q); }
+      ${S} .vec.g { --c: var(--rgb-a); }
+      ${S} .outer, ${S} .state { --c: var(--rgb-x); }
+      ${S} .outer i, ${S} .state i { background: rgb(var(--c) / calc(0.1 + var(--a, 0) * 0.55)); }  /* large black grids: keep them light */
+      ${S} .ghost { opacity: 0.3; }
+      ${S} .ghost.off { opacity: 0; }
+      ${S} .final { border: 2px solid rgb(var(--rgb-x)); border-radius: 7px; }
+
+      ${S} .fly { transform: translate(var(--dx, 0px), var(--dy, 0px)) rotate(var(--rot, 0deg)); transition: transform 0.75s var(--ease), opacity 0.4s var(--ease); }
+      ${S} .stream.snap .fly, ${S} .stream.snap .mat i { transition: none; }
+
+      /* new token: the finished S_t slides over and becomes S_{t-1} */
+      ${S} .cur-part { transition: opacity 0.45s var(--ease), translate 0.7s var(--ease); }
+      ${S} .stream.sliding .cur-part { opacity: 1 !important; translate: var(--slide) 0; }
+      ${S} .stream.sliding .prev-part { opacity: 0; transition: none; }
+      ${S} .stream.reset .cur-part { transition: none; }
+
+      ${S} .cap { font-size: 18px; line-height: 1; color: var(--ink); white-space: nowrap; }
+      ${S} .cap.center { transform: translateX(-50%); }
+      ${S} .cap.right { transform: translateX(-100%); }
+      ${S} .cap.c-v { color: var(--c-v); }
+      ${S} .cap.c-k { color: var(--c-k); }
+      ${S} .cap.c-q { color: var(--c-q); }
+      ${S} .cap.c-g { color: var(--c-a); }
+      ${S} .op { display: grid; place-items: center; height: 24px; font-size: 22px; color: var(--muted); }
+      ${S} .stream[data-phase='add'] .op { color: var(--theme-strong); }
+      ${S} .feed { height: 2px; background: var(--muted); }
+      ${S} .feed::after { content: ""; position: absolute; right: -6px; top: -4px; border: 5px solid transparent; border-left: 7px solid var(--muted); border-right: 0; }
+    `;
+
+    function setup({ el, onStep }) {
+      const root = el.querySelector(`.recurrent .stream`);
+      const eqEls = [...el.querySelectorAll('.recurrent .eqs p')];
+      const gated_ = [...root.querySelectorAll('[data-from]')];
+      const cells = (selector) => [...root.querySelectorAll(selector)].map((m) => [...m.querySelectorAll('i')]);
+      const C = {
+        x: cells('.vec.x'), v: cells('.vec.v'), k: cells('.vec.k'), q: cells('.vec.q'), g: cells('.vec.g'),
+        outer: cells('.outer'), prev: cells('.state.prev'), cur: cells('.state.cur'), o: cells('.out'),
+      };
+      const flyers = Object.fromEntries(BORN.map((n) => [n, root.querySelector(`.fly.${n}`)]));
+      const paint = (lists, values, max = 1) =>
+        lists.forEach((list) => list.forEach((cell, i) => cell.style.setProperty('--a', (values[i] / max).toFixed(3))));
+      const place = (node, [dx, dy], rot = 0) => {
+        node.style.setProperty('--dx', `${dx}px`);
+        node.style.setProperty('--dy', `${dy}px`);
+        node.style.setProperty('--rot', `${rot}deg`);
+      };
+
+      let settle = 0;
+      const finishSlide = () => {
+        clearTimeout(settle);
+        settle = 0;
+        if (!root.classList.contains('sliding')) return;
+        root.classList.add('reset');
+        root.classList.remove('sliding');
+        requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('reset')));
+      };
+
+      function render(t, p, animate) {
+        finishSlide();
+        const name = PHASES[p];
+        if (p === 0) {
+          // flyers jump home without animating backwards across the diagram
+          root.classList.add('snap');
+          requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('snap')));
+        }
+        root.dataset.phase = name;
+        gated_.forEach((node) => node.classList.toggle('off', p < at(node.dataset.from)));
+        eqEls.forEach((node) => node.classList.toggle('hot', (equations[node.dataset.i].hot || [equations[node.dataset.i].phase]).includes(name)));
+        for (const n of BORN) {
+          if (p === 0) place(flyers[n], FROM_X(G[n]));
+          else if (p >= at(FLY[n].phase)) place(flyers[n], FLY[n].home, FLY[n].rot);
+          else place(flyers[n], [0, 0]);
+          flyers[n].classList.toggle('off', p === 0);
+        }
+        paint(C.x, xs[t]);
+        paint(C.v, vs[t]);
+        paint(C.k, ks[t]);
+        paint(C.q, qs[t]);
+        paint(C.g, gs[t]);
+        paint(C.outer, outer(t), MAX_OUTER);
+        paint(C.prev, AXIS && p >= at('gate') ? gated[t] : states[t - 1], MAX_S);
+        paint(C.o, outputAt(t), MAX_O);
+
+        if (p === 0 && animate && t > demoT) {
+          // the S_t block still shows the previous token's state; slide it into the S_{t-1} slot
+          paint(C.cur, states[t - 1], MAX_S);
+          root.classList.add('sliding');
+          settle = setTimeout(() => {
+            finishSlide();
+            paint(C.cur, states[t], MAX_S);
+          }, 750);
+        } else {
+          paint(C.cur, states[t], MAX_S);
+        }
+      }
+
+      onStep(({ step, instant }) => {
+        const i = Math.max(0, step - firstStep);
+        const t = Math.min(lastT, demoT + Math.floor(i / PHASES.length));
+        const p = step < firstStep ? 0 : i % PHASES.length;
+        render(t, p, !instant);
+      });
+    }
+
+    return { html, css, setup, lastStep, phases: PHASES };
+  }
+
+  window.StateStream = { create };
+})();
+</script>
+
+    <!-- Page order = script order. One file per slide; add a line to add a page. -->
+    <script>
+// pages.md § title page
+Deck.slide({
+  id: 'title',
+  title: 'Linear attention variants',
+  html: String.raw`
+    <h1>Linear attention variants</h1>
+    <p class="byline"><span>nlyu</span><span>2026-12</span></p>
+  `,
+  css: `
+    #title .slide-canvas { justify-content: center; }
+    #title h1 { margin-bottom: 28px; font-size: 80px; white-space: nowrap; color: var(--theme); }
+    #title .byline { display: flex; gap: 28px; margin: 0; font-size: 26px; font-weight: 500; color: var(--muted); }
+  `,
+});
+</script>
+    <script>
+// pages.md § 2 (outline)
+Deck.slide({
+  id: 'outline',
+  title: 'Outline',
+  html: String.raw`
+    <ol class="agenda">
+      <li>
+        <span class="text">From full to linear attention</span>
+        <span class="sub">kernel interpretation - associativity</span>
+      </li>
+      <li><span class="text">Gated Linear Attention (GLA) and Delta Nets (GDN)</span></li>
+      <li><span class="text">An online learning perspective (Titans and Miras)</span></li>
+      <li><span class="text">Kimi Delta Attention (KDA) and TTT</span></li>
+      <li><span class="text">Sparsity: mixture of memories (MoM) and Triadic Linear Attention</span></li>
+      <li><span class="text">MSARs</span></li>
+    </ol>
+  `,
+  css: `
+    #outline .slide-canvas { justify-content: center; }
+    #outline .agenda { margin: 0; padding: 0; list-style: none; counter-reset: agenda; }
+    #outline .agenda > li {
+      counter-increment: agenda;
+      display: grid;
+      grid-template-columns: 56px 1fr;
+      margin-bottom: 26px;
+    }
+    #outline .agenda > li:last-child { margin-bottom: 0; }
+    #outline .agenda > li::before {
+      content: counter(agenda, decimal-leading-zero);
+      grid-row: span 2;
+      padding-top: 6px;
+      font-size: 18px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.04em;
+      color: var(--theme);
+    }
+    #outline .text { font-size: 28px; font-weight: 500; line-height: 1.35; color: var(--ink); letter-spacing: -0.01em; }
+    #outline .sub { margin-top: 4px; font-size: 20px; color: var(--muted); }
+  `,
+});
+</script>
+    <script>
+// pages.md § Full attention.
+// Visual, two products:
+// Indices: t = current (query) position, s = past (key) position, r = normaliser dummy.
+//   1. q (lower-left) x k^T (upper-right) -> causal scores phi (lower-right); q_t and k_s meet at phi(t, s)
+//   2. same layout: phi(t, .) (1 x T, lower-left) x v (T x d, upper-right) -> o_t (1 x d, lower-right)
+// Steps: 0 = q, k; 1 = phi; 2 = extract phi(t, .); 3 = v; 4 = o_t;
+//        5 = training-time, 6 = inference-time, 7 = "grows with seqlen" note.
+(() => {
+  const T = 8;     // sequence length shown
+  const DK = 3;    // q / k width shown
+  const DV = 3;    // v width shown
+  const ROW = 5;   // query i (0-based)
+  const COL = 2;   // key j (0-based), j <= i
+
+  // geometry (design px)
+  const CELL = 18;
+  const GAP = 4;
+  const P = CELL + GAP;
+  const span = (n) => n * P - GAP;
+  const CAP = 30;                       // room for captions above blocks
+  const K = { x: span(DK) + 10, y: CAP, w: span(T), h: span(DK) };
+  const PHI = { x: K.x, y: K.y + K.h + 10, w: span(T), h: span(T) };
+  const Q = { x: 0, y: PHI.y, w: span(DK), h: span(T) };
+  const X2 = PHI.x + PHI.w + 72;        // second product starts here
+  const SLICE = { x: X2, y: PHI.y + ROW * P, w: span(T), h: CELL };
+  const O = { x: SLICE.x + SLICE.w + 10, y: SLICE.y, w: span(DV), h: CELL };   // 1 x DV, right of the slice
+  const V = { x: O.x, y: O.y - 10 - span(T), w: span(DV), h: span(T) };        // T x DV, above o_t
+  const W = O.x + O.w;
+  const H = PHI.y + PHI.h + 34;
+
+  // Deterministic logits -> causal softmax per row.
+  const logit = (i, j) => 1.6 * Math.sin(i * 2.3 + j * 1.3) + 0.9 * Math.cos(i * 0.7 - j * 2.1) + (i === j ? 0.8 : 0);
+  const phi = Array.from({ length: T }, (_, i) => {
+    const e = Array.from({ length: i + 1 }, (_, j) => Math.exp(logit(i, j)));
+    const z = e.reduce((acc, x) => acc + x, 0);
+    return e.map((x) => x / z);
+  });
+  const shade = (x) => (0.1 + 0.9 * Math.sqrt(x)).toFixed(2);
+  const val = (seed) => (0.25 + 0.6 * Math.abs(Math.sin(seed * 4.1))).toFixed(2);
+
+  // A block of rows x cols cells; cls(r, c) -> [className, alpha]
+  const block = (box, rows, cols, cls) => {
+    const cells = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const [name, alpha] = cls(r, c);
+        cells.push(`<div class="cell ${name}"${alpha ? ` style="--a:${alpha}"` : ''}></div>`);
+      }
+    }
+    return `<div class="mat" style="left:${box.x}px; top:${box.y}px; --cols:${cols}">${cells.join('')}</div>`;
+  };
+  const scoreCell = (i, j) => (j <= i ? ['score', shade(phi[i][j])] : ['masked']);
+  const vec = (kind, hit, seed) => [`val is-${kind}${hit ? ' hit' : ''}`, val(seed)];
+
+  const qBlock = block(Q, T, DK, (r, c) => vec('q', r === ROW, r * 7 + c + 1));
+  const kBlock = block(K, DK, T, (r, c) => vec('k', c === COL, c * 7 + r + 51));
+  const phiBlock = block(PHI, T, T, scoreCell);
+  const vBlock = block(V, T, DV, (r, c) => [`val is-v ${r > ROW ? 'unused' : 'hit'}`, val(r * 7 + c + 101)]);
+  const sliceBlock = block(SLICE, 1, T, (_, c) => scoreCell(ROW, c));
+  const oBlock = block(O, 1, DV, (_, c) => vec('o', true, c + 151));
+
+  const cap = (x, y, tex) => `<div class="cap" style="left:${x}px; top:${y}px">${tex}</div>`;
+  const ring = (x, y, w, h, pad, cls) => `<div class="ring ${cls}" style="left:${x - pad}px; top:${y - pad}px; width:${w + 2 * pad}px; height:${h + 2 * pad}px"></div>`;
+  const ROW_PAD = 5;   // outline around a whole row
+  const CELL_PAD = 2;  // tighter outline around a single cell, so it nests inside the row's
+  const MARGIN = 5;    // clearance between a line / arrow tip and the outline it points at
+  const TIP = 7;       // arrowhead length (see .arrow.h::after)
+  const hLine = (x1, x2, y, cls = '') => `<div class="line h ${cls}" style="left:${x1}px; top:${y - 1}px; width:${x2 - x1}px"></div>`;
+  const vLine = (x, y1, y2) => `<div class="line v" style="left:${x - 1}px; top:${y1}px; height:${y2 - y1}px"></div>`;
+
+  const cellX = PHI.x + COL * P;
+  const cellY = PHI.y + ROW * P;
+  // Build-up order: q, k (on entry) -> phi -> extract row t -> v -> o_t.
+  const layer = (step, parts) => `<div class="layer"${step ? ` data-step="${step}" data-anim="fade"` : ''}>${parts.join('')}</div>`;
+  const viz = [
+    layer(0, [
+      qBlock, kBlock,
+      cap(Q.x + Q.w / 2, PHI.y + PHI.h + 10, String.raw`\(\cq{q}\)`),
+      cap(K.x + K.w / 2, 0, String.raw`\(\ck{k}\)`),
+    ]),
+    // phi(t, s) = q_t . k_s : row t of q and column s of k meet at the cell (plain lines)
+    layer(1, [
+      phiBlock,
+      hLine(Q.x + Q.w + MARGIN, cellX - CELL_PAD - MARGIN, cellY + CELL / 2),
+      vLine(cellX + CELL / 2, K.y + K.h + MARGIN, cellY - CELL_PAD - MARGIN),
+      ring(cellX, cellY, CELL, CELL, CELL_PAD, 'cell'),
+      cap(PHI.x + PHI.w / 2, PHI.y + PHI.h + 10, String.raw`\(\phi(t, s)\)`),
+    ]),
+    // the whole row t of phi (masked entries included) is pulled out as phi(t, .)
+    layer(2, [
+      ring(PHI.x, cellY, PHI.w, CELL, ROW_PAD, 'row'),
+      hLine(PHI.x + PHI.w + ROW_PAD + MARGIN, SLICE.x - ROW_PAD - MARGIN - TIP, cellY + CELL / 2, 'arrow'),
+      sliceBlock,
+      ring(SLICE.x, SLICE.y, SLICE.w, CELL, ROW_PAD, 'row'),
+      cap(SLICE.x + SLICE.w / 2, SLICE.y + CELL + 10, String.raw`\(\phi(t, \cdot)\)`),
+    ]),
+    layer(3, [vBlock, cap(V.x + V.w / 2, V.y - CAP, String.raw`\(\cv{v}\)`)]),
+    layer(4, [oBlock, cap(O.x + O.w / 2, O.y + CELL + 10, String.raw`\(o_t\)`)]),
+  ].join('');
+
+  Deck.slide({
+    id: 'full-attention',
+    title: 'Full attention',
+    html: String.raw`
+      <h2>Full attention <a class="cite" href="https://arxiv.org/abs/1706.03762" target="_blank" rel="noopener">Vaswani, NeurIPS 2017</a></h2>
+
+      <div class="top">
+        <div class="formula">\[
+          \begin{aligned}
+            o_t &= \sum_{s \leq t} \phi(t, s) \cv{v_s} \\
+            \phi(t, s) &= \dfrac{e^{\cq{q_t^T} \ck{k_s}}}{\sum_{r \leq t} e^{\cq{q_t^T} \ck{k_r}}}
+          \end{aligned}
+        \]</div>
+
+        <div class="viz" style="width:${W}px; height:${H}px"
+             aria-label="phi(t, s) is built from row q_t and column k_s; row t of phi then weights the values v_s to give o_t">${viz}</div>
+      </div>
+
+      <div class="regimes">
+        <section data-step="5">
+          <p class="label">Training-time</p>
+          <ul>
+            <li>each token computes \(\cq{q}, \ck{k}, \cv{v}\)</li>
+            <li>reduction happens in <strong>parallel over the sequence dimension</strong></li>
+          </ul>
+        </section>
+
+        <section data-step="6">
+          <p class="label">Inference-time</p>
+          <ul>
+            <li>maintain prev \(\cq{q}, \ck{k}\) <span class="note" data-step="7" data-anim="fade">\(\leftarrow\) this grows with seqlen</span></li>
+            <li>each incremental token computes \(\cq{q}, \ck{k}, \cv{v}\) and reduction</li>
+          </ul>
+        </section>
+      </div>
+    `,
+    css: `
+      #full-attention .slide-canvas { padding-top: 64px; padding-bottom: 56px; }
+      #full-attention h2 { margin-bottom: 8px; }
+      #full-attention .top { display: grid; grid-template-columns: 1fr auto; gap: 48px; align-items: center; margin-bottom: 28px; }
+      #full-attention .formula { font-size: 28px; color: var(--ink); }
+      #full-attention .formula mjx-container[display="true"] { margin: 0 !important; text-align: left !important; }
+
+      #full-attention .viz { position: relative; flex: none; }
+      #full-attention .layer { position: absolute; inset: 0; }
+      #full-attention .layer > * { position: absolute; }
+      #full-attention .mat { display: grid; grid-template-columns: repeat(var(--cols), 18px); grid-auto-rows: 18px; gap: 4px; }
+      #full-attention .cell { border-radius: 4px; }
+      #full-attention .score { background: rgb(var(--rgb-x) / calc(var(--a) * 0.85)); }
+      #full-attention .masked { background: #f2f4f8; }
+      #full-attention .val { background: rgb(var(--c) / calc(0.12 + var(--a) * 0.38)); }
+      #full-attention .is-q { --c: var(--rgb-q); }
+      #full-attention .is-k { --c: var(--rgb-k); }
+      #full-attention .is-v { --c: var(--rgb-v); }
+      #full-attention .is-o { --c: var(--rgb-x); }
+      #full-attention .val.unused { opacity: 0.28; }
+      #full-attention .val.hit { background: rgb(var(--c) / calc(0.4 + var(--a) * 0.6)); }
+
+      #full-attention .cap { transform: translateX(-50%); font-size: 20px; line-height: 1; color: var(--ink); white-space: nowrap; }
+      #full-attention .ring { border: 2px solid var(--ink); pointer-events: none; }
+      #full-attention .ring.row { border-radius: 8px; }
+      #full-attention .ring.cell { border-radius: 5px; }
+
+      #full-attention .line { background: var(--ink); }
+      #full-attention .line.h { height: 2px; }
+      #full-attention .line.v { width: 2px; }
+      #full-attention .line.arrow::after {
+        content: "";
+        position: absolute;
+        right: -7px;
+        top: -4px;
+        border: 5px solid transparent;
+        border-left: 7px solid var(--ink);
+        border-right: 0;
+      }
+
+      #full-attention .regimes { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; font-size: 22px; }
+      #full-attention .label { margin: 0 0 12px; font-weight: 650; color: var(--theme); }
+      #full-attention .note { margin-left: 4px; font-weight: 650; color: var(--theme); white-space: nowrap; }
+    `,
+  });
+})();
+</script>
+    <script>
+// pages.md § Bra-ket notation. Steps: 0 = vector / ket, 1 = row vector / bra, 2 = bra-ket, 3 = ket-bra.
+// The last column shows each object's shape, using the cell style of the full-attention diagram.
+(() => {
+  const glyph = (kind, rows, cols) =>
+    `<span class="glyph is-${kind}" style="--cols:${cols}">${'<i></i>'.repeat(rows * cols)}</span>`;
+
+  const row = (step, cls, label, lhs, rhs, note, shape) => String.raw`
+    <div class="row ${cls}"${step ? ` data-step="${step}"` : ''}>
+      <span class="label">${label}</span>
+      <span class="lhs">${lhs}</span>
+      <span class="iff">\(\leftrightarrow\)</span>
+      <span class="rhs">${rhs}</span>
+      <span class="shape">${shape}</span>
+      <span class="note">${note}</span>
+    </div>`;
+
+  Deck.slide({
+    id: 'bra-ket',
+    title: 'Bra-ket notation',
+    html: String.raw`
+      <h2>Bra-ket notation <a class="cite" href="https://en.wikipedia.org/wiki/Bra%E2%80%93ket_notation" target="_blank" rel="noopener">Paul Dirac, 1930</a></h2>
+      <div class="body">
+        <div class="table">
+          ${row(0, '', 'vector', String.raw`\(\cv{v}\)`, String.raw`\(\cv{|v\rangle}\)`, String.raw`\(\leftarrow\) a <span class="theme">ket</span>`, glyph('v', 3, 1))}
+          ${row(1, '', 'row vector', String.raw`\(\cv{v^T}\)`, String.raw`\(\cv{\langle v|}\)`, String.raw`\(\leftarrow\) a <span class="theme">bra</span>`, glyph('v', 1, 3))}
+          <div class="spacer"></div>
+          ${row(2, '', 'bra-ket = scalar', String.raw`\(\cq{q^T} \ck{k}\)`, String.raw`\(\cq{\langle q|}\ck{k\rangle}\)`, '', glyph('x', 1, 1))}
+          ${row(3, '', 'ket-bra = linear operator', String.raw`\(\cv{v} \ck{k^T}\)`, String.raw`\(\cv{|v\rangle}\ck{\langle k|}\)`, '', glyph('x', 3, 3))}
+        </div>
+      </div>
+    `,
+    css: `
+      /* centre the table in the space under the heading */
+      #bra-ket .body { display: flex; flex: 1; align-items: center; padding-bottom: 48px; }
+
+      /* columns: label | standard | <-> | bra-ket | shape | note */
+      #bra-ket .table {
+        display: grid;
+        grid-template-columns: max-content 120px 40px 150px 72px max-content;
+        grid-template-rows: 76px 76px 24px 76px 76px;   /* two groups, short spacer between */
+        column-gap: 20px;
+        align-items: center;
+      }
+      #bra-ket .spacer { grid-column: 1 / -1; }
+      #bra-ket .row { display: contents; }
+      #bra-ket .row > * { transition: opacity 0.5s var(--ease), transform 0.5s var(--ease); }
+      #bra-ket .row:not(.is-shown)[data-step] > * { opacity: 0; transform: translateY(14px); }
+
+      #bra-ket .label { padding-right: 36px; font-size: 26px; font-weight: 500; color: var(--ink); }
+      #bra-ket .lhs, #bra-ket .rhs { font-size: 34px; color: var(--ink); }
+      #bra-ket .lhs { justify-self: end; }
+      #bra-ket .iff { justify-self: center; font-size: 26px; color: var(--muted); }
+      #bra-ket .rhs { justify-self: start; }
+      #bra-ket .shape { justify-self: center; display: grid; place-items: center; }
+      #bra-ket .note { font-size: 24px; color: var(--muted); }
+
+      #bra-ket .glyph { display: inline-grid; grid-template-columns: repeat(var(--cols), 14px); grid-auto-rows: 14px; gap: 3px; }
+      #bra-ket .glyph i { border-radius: 3px; background: rgb(var(--c) / 0.6); }
+      #bra-ket .is-v { --c: var(--rgb-v); }
+      #bra-ket .is-x { --c: var(--rgb-x); }
+    `,
+  });
+})();
+</script>
+    <script>
+// pages.md § Linear attention.
+// Indices: t = current (query) position, s = past (key) position, r = normaliser dummy.
+// Steps: 0 = full o_t with phi(t, s) substituted; 1 = same formula in bra-ket notation (cross-fade);
+//        2 = "get rid of the softmax?"; 3-5 = derivation that pulls q out; 6 = name the operator S_t;
+//        7 = bracket lines 1-2: associativity at work; 8 = S_t is an add-only state matrix;
+//        9.. = recurrent view (widgets/state-stream.js), one click per phase, tokens t = 3..8:
+//               phase 0 x_t arrives (the previous S_t slides over into S_{t-1}), 1 x_t -> v_t, k_t, q_t,
+//               2 v_t, k_t form the outer product |v_t><k_t|, 3 S_{t-1} + |v_t><k_t| = S_t,
+//               4 S_t q_t -> o_t. The two equations appear with the first token's phases 3 and 4.
+// Colours: deck/palette.js; x_t / o_t black.
+// Scores are written k-first (k_s^T q_t = <k_s|q_t>) so line 1 -> line 2 only moves |v_s>.
+(() => {
+  const recurrent = StateStream.create({
+    id: 'linear-attention',
+    firstStep: 9,
+    demoT: 3,
+    lastT: 8,
+    equations: [
+      { phase: 'add', tex: String.raw`\(S_t = S_{t-1} + \cv{|v_t\rangle}\ck{\langle k_t|}\)` },
+      { phase: 'read', tex: String.raw`\(|o_t\rangle = S_t\cq{|q_t\rangle}\)` },
+    ],
+    ariaLabel: 'Each token x_t makes v_t, k_t, q_t; the state adds the outer product: S_t = S_(t-1) + v_t k_t^T; then o_t = S_t q_t',
+  });
+
+Deck.slide({
+  id: 'linear-attention',
+  title: 'Linear attention',
+  steps: recurrent.lastStep,
+  html: String.raw`
+    <h2>Linear attention <a class="cite" href="https://arxiv.org/abs/2006.16236" target="_blank" rel="noopener">Katharopoulos, ICML 2020</a></h2>
+
+    ${recurrent.html}
+
+    <div class="swap">
+      <div class="formula" data-step-out="1" data-anim="fade">\[
+        o_t = \sum_{s \leq t} \frac{e^{\ck{k_s^T} \cq{q_t}}}{\sum_{r \leq t} e^{\ck{k_r^T} \cq{q_t}}} \cv{v_s}
+      \]</div>
+      <div class="formula" data-step="1" data-anim="fade">\[
+        |o_t\rangle = \sum_{s \leq t} \frac{e^{\ck{\langle k_s|}\cq{q_t\rangle}}}{\sum_{r \leq t} e^{\ck{\langle k_r|}\cq{q_t\rangle}}} \cv{|v_s\rangle}
+      \]</div>
+    </div>
+
+    <p class="question" data-step="2">What if ... we <span class="theme">get rid of the softmax?</span></p>
+
+    <div class="derivation">
+      <div class="line" data-step="3">
+        <span class="lhs">\(|o_t\rangle\)</span><span class="eq">\(=\)</span>
+        <span class="rhs">\(\displaystyle \sum_{s \leq t} \ck{\langle k_s|}\cq{q_t\rangle} \cv{|v_s\rangle}\)</span>
+      </div>
+      <div class="line" data-step="4">
+        <span class="lhs"></span><span class="eq">\(=\)</span>
+        <span class="rhs">\(\displaystyle \sum_{s \leq t} \cv{|v_s\rangle} \ck{\langle k_s|}\cq{q_t\rangle}\)</span>
+      </div>
+      <div class="line last" data-step="5">
+        <span class="lhs"></span><span class="eq">\(=\)</span>
+        <span class="rhs">\(\displaystyle \Big(\sum_{s \leq t} \cv{|v_s\rangle} \ck{\langle k_s|}\Big) \cq{|q_t\rangle}\)<span class="named" data-step="6" data-anim="fade">\(\displaystyle = S_t \cq{|q_t\rangle}\)</span><span class="state-note" data-step="8" data-anim="fade">\(\leftarrow\) an add-only <span class="theme">state matrix</span></span></span>
+      </div>
+      <div class="assoc" data-step="7" data-anim="fade">
+        <p class="theme">associativity at work</p>
+        <p>\((\ck{k_s^T} \cq{q_t}) \cv{v_s} = (\cv{v_s} \ck{k_s^T}) \cq{q_t}\)</p>
+      </div>
+    </div>
+  `,
+  css: `
+    #linear-attention h2 { margin-bottom: 24px; }
+    #linear-attention .swap { display: grid; }
+    #linear-attention .swap > .formula { grid-area: 1 / 1; font-size: 30px; color: var(--ink); }
+    #linear-attention .swap mjx-container[display="true"] { margin: 0 !important; text-align: left !important; }
+
+    #linear-attention .question { margin: 36px 0 24px; font-size: 28px; color: var(--ink); }
+
+    #linear-attention .derivation { display: grid; grid-template-columns: auto auto auto 1fr; column-gap: 16px; row-gap: 14px; align-items: baseline; font-size: 28px; color: var(--ink); }
+    #linear-attention .line { display: contents; }
+    #linear-attention .line > * { transition: opacity 0.5s var(--ease), transform 0.5s var(--ease); }
+    #linear-attention .line:not(.is-shown) > * { opacity: 0; transform: translateY(14px); }
+    #linear-attention .lhs { justify-self: end; }
+    #linear-attention .named { margin-left: 18px; }
+    #linear-attention .state-note { margin-left: 22px; font-size: 24px; color: var(--muted); white-space: nowrap; }
+    #linear-attention .last .rhs { grid-column: 3 / -1; }   /* long last line must not widen column 3 */
+
+    /* bracket spanning lines 1-2, opening toward them */
+    #linear-attention .assoc {
+      position: relative;
+      grid-column: 4;
+      grid-row: 1 / span 2;
+      align-self: stretch;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      margin-left: 36px;
+      padding-left: 30px;
+      font-size: 24px;
+    }
+    #linear-attention .assoc::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 10px;
+      bottom: 10px;
+      width: 10px;
+      border: 2px solid var(--theme);
+      border-left: 0;
+      border-radius: 0 6px 6px 0;
+    }
+    #linear-attention .assoc p { margin: 0; }
+
+    /* recurrent view: right column, above the associativity bracket */
+    #linear-attention .recurrent { position: absolute; top: 60px; right: 96px; }
+  ` + recurrent.css,
+  setup: recurrent.setup,
+});
+})();
+</script>
+    <script>
+// pages.md § Gated linear attention (GLA).
+// Steps: 0 = recap of the linear-attention recurrence; 1 = KV-cache vs state size; 2 = "when queried ..." (theme);
+//        3 = "But! ||S_t|| grows?"; 4 = "add a decay factor alpha_t"; 5 = gated recurrence;
+//        6 = "attenuates each k_t feature dimension (column)"; 7 = typical GLA alpha_t + block diagram (right, bottom);
+//        8.. = state diagram: attenuate the columns with Diag(alpha_t), then add |v_t><k_t| (no readout), tokens t = 3..5.
+(() => {
+  const recurrent = StateStream.create({
+    id: 'gla',
+    firstStep: 8,
+    demoT: 3,
+    lastT: 5,
+    gate: 'cols',
+    gateLabel: String.raw`\alpha_t`,
+    readout: false,
+    ariaLabel: 'Each token x_t makes v_t, k_t and a gate alpha_t; alpha_t scales each column (k dimension) of S_(t-1), then S_t = S_(t-1) Diag(alpha_t) + v_t k_t^T',
+  });
+  // ---- block diagram: x_t -> [W_1 | W_2] rank-16 bow-tie -> (+) b_alpha -> sigma -> alpha_t ----
+  const BD = { cell: 14, gap: 3, h: 96 };
+  const MID = BD.h / 2;
+  const colH = 4 * (BD.cell + BD.gap) - BD.gap;
+  const column = (x, cls, seed) => Array.from({ length: 4 }, (_, i) =>
+    `<rect class="${cls}" x="${x}" y="${MID - colH / 2 + i * (BD.cell + BD.gap)}" width="${BD.cell}" height="${BD.cell}" rx="3" style="--a:${(0.35 + 0.6 * Math.abs(Math.sin(i * 2.1 + seed))).toFixed(2)}" />`).join('');
+  const chevron = (x1, x2, y = MID) => `<path class="arr" d="M${x1} ${y}H${x2}M${x2 - 5} ${y - 4}L${x2} ${y}L${x2 - 5} ${y + 4}" />`;
+  const X = { x: 0, l: 44, waist: 106, r: 168, plus: 202, sig: 236, alpha: 304 };
+  const HALF = 40;     // half-height of the d-wide edges
+  const WAIST = 8;     // half-height of the 16-wide waist
+  const LY = BD.h + 6; // label row
+  const lbl = (x, y, tex, cls = '') => ({ x, y, tex, cls });
+  const pieces = [
+    { svg: column(X.x, 'x', 1), labels: [lbl(X.x + BD.cell / 2, LY, String.raw`\(x_t\)`)] },
+    { svg: chevron(X.x + BD.cell + 8, X.l - 8) },
+    { svg: `<path class="bow" d="M${X.l} ${MID - HALF}L${X.waist} ${MID - WAIST}L${X.r} ${MID - HALF}V${MID + HALF}L${X.waist} ${MID + WAIST}L${X.l} ${MID + HALF}Z" />`
+        + `<path class="waist" d="M${X.waist} ${MID - WAIST}V${MID + WAIST}" />`,
+      labels: [
+        lbl(X.l + 20, MID - 10, String.raw`\(W_1\)`, 'in'),
+        lbl(X.r - 20, MID - 10, String.raw`\(W_2\)`, 'in'),
+        lbl(X.l, LY + 2, String.raw`\(d\)`, 'dim'),
+        lbl(X.waist, LY + 2, '16', 'dim'),
+        lbl(X.r, LY + 2, String.raw`\(d_k\)`, 'dim'),
+      ] },
+    { svg: chevron(X.r + 8, X.plus - 16) },
+    { svg: `<circle class="node" cx="${X.plus}" cy="${MID}" r="11" /><path class="plus" d="M${X.plus - 5} ${MID}H${X.plus + 5}M${X.plus} ${MID - 5}V${MID + 5}" />`
+        + `<path class="arr" d="M${X.plus} ${MID - 34}V${MID - 15}M${X.plus - 4} ${MID - 20}L${X.plus} ${MID - 15}L${X.plus + 4} ${MID - 20}" />`,
+      labels: [lbl(X.plus, MID - 56, String.raw`\(b_\alpha\)`, 'in')] },
+    { svg: chevron(X.plus + 15, X.sig - 7) },
+    { svg: `<rect class="node" x="${X.sig}" y="${MID - 17}" width="34" height="34" rx="9" />`,
+      labels: [lbl(X.sig + 17, MID - 7, String.raw`\(\sigma\)`, 'in sig')] },
+    { svg: chevron(X.sig + 34 + 7, X.alpha - 8) },
+    { svg: column(X.alpha, 'alpha', 4), labels: [lbl(X.alpha + BD.cell / 2, LY, String.raw`\(\ca{\alpha_t}\)`)] },
+  ];
+  const BD_W = X.alpha + BD.cell;
+  const BD_TOP = 60; // room above for the b_alpha input
+  const blockDiagram = `
+    <div class="bd" data-step="7" data-anim="fade" style="width:${BD_W}px; height:${BD_TOP + BD.h + 30}px"
+         aria-label="alpha_t = sigma(W_2 W_1 x_t + b_alpha): a rank-16 bottleneck, a bias, then a sigmoid">
+      <svg viewBox="0 ${-BD_TOP} ${BD_W} ${BD_TOP + BD.h}" width="${BD_W}" height="${BD_TOP + BD.h}">
+        ${pieces.map((piece, i) => `<g style="--i:${i}">${piece.svg}</g>`).join('')}
+      </svg>
+      ${pieces.flatMap((piece, i) => (piece.labels || []).map((l) =>
+        `<div class="lbl ${l.cls}" style="--i:${i}; left:${l.x}px; top:${BD_TOP + l.y}px">${l.tex}</div>`)).join('')}
+    </div>`;
+
+  Deck.slide({
+    id: 'gla',
+    title: 'Gated Linear Attention',
+    steps: recurrent.lastStep,
+    html: String.raw`
+      <h2>Gated Linear Attention <a class="cite" href="https://arxiv.org/abs/2312.06635" target="_blank" rel="noopener">Yang, ICML 2024</a></h2>
+
+      ${recurrent.html}
+      ${blockDiagram}
+
+      <div class="text">
+        <div class="recap">\[ S_t = S_{t-1} + \cv{|v_t\rangle}\ck{\langle k_t|}, \quad |o_t\rangle = S_t\cq{|q_t\rangle} \]</div>
+
+        <p data-step="1">Instead of storing \(Td\) sized KV-caches, we only need to keep \(d^2\) sized state matrix!</p>
+        <p class="theme-line" data-step="2">when queried \(\cq{|q_t\rangle} = \ck{|k_t\rangle}\), returns \(\cv{|v_t\rangle}\)</p>
+
+        <p class="but" data-step="3">But! \(\|S_t\|\) grows monotonically?</p>
+        <ul data-step="4">
+          <li>easy, let's add a decay factor \(\ca{\alpha_t}\)</li>
+        </ul>
+        <div class="formula" data-step="5">\[ S_t = S_{t-1} \ca{\mathrm{Diag}(\alpha_t)} + \cv{|v_t\rangle}\ck{\langle k_t|} \]</div>
+        <ul data-step="6">
+          <li>attenuates each <span class="theme">\(\ck{k_t}\) feature dimension</span> (column)</li>
+        </ul>
+
+        <div class="specific" data-step="7">
+          <p>Typical GLA implementation</p>
+          <div class="formula centered">\[ \ca{\alpha_t \approx \sigma(W_2 W_1 x_t + b_\alpha)} \]</div>
+        </div>
+      </div>
+    `,
+    css: `
+      #gla h2 { margin-bottom: 16px; }
+      #gla .text { max-width: 600px; font-size: 23px; color: var(--ink); }
+      #gla .text p { margin: 0 0 10px; }
+      #gla .text ul { margin: 0 0 10px; }
+      #gla .recap { margin-bottom: 22px; font-size: 25px; }
+      #gla .theme-line { color: var(--theme); }
+      #gla .text .but { margin-top: 26px; }
+      #gla .formula { margin: 4px 0 10px; font-size: 26px; }
+      #gla .specific { margin-top: 22px; }
+      #gla mjx-container[display="true"] { margin: 0 !important; text-align: left !important; }
+      #gla .formula.centered mjx-container[display="true"] { text-align: center !important; }
+
+      /* right column: state animation on top, alpha_t block diagram level with "For GLA specifically" */
+      #gla .recurrent { position: absolute; top: 64px; right: 96px; }
+      #gla .bd { position: absolute; right: 110px; bottom: 66px; }
+
+      #gla .bd svg { display: block; overflow: visible; }
+      #gla .bd .x { fill: rgb(var(--rgb-x) / var(--a)); }
+      #gla .bd .alpha { fill: rgb(var(--rgb-a) / var(--a)); }
+      #gla .bd .bow { fill: rgb(var(--rgb-a) / 0.08); stroke: rgb(var(--rgb-a) / 0.7); stroke-width: 1.25; stroke-linejoin: round; }
+      #gla .bd .waist { stroke: rgb(var(--rgb-a) / 0.45); stroke-width: 1; stroke-dasharray: 2 2; }
+      #gla .bd .node { fill: #fff; stroke: rgb(var(--rgb-a) / 0.7); stroke-width: 1.25; }
+      #gla .bd .plus { stroke: var(--c-a); stroke-width: 1.4; stroke-linecap: round; }
+      #gla .bd .arr { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+      #gla .bd .lbl { position: absolute; transform: translateX(-50%); font-size: 17px; line-height: 1; color: var(--ink); white-space: nowrap; }
+      #gla .bd .lbl.in { color: var(--c-a); }
+      #gla .bd .lbl.dim { font-size: 14px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+      #gla .bd .lbl.sig { font-size: 19px; }
+
+      /* reveal the block diagram left to right */
+      #gla .bd g, #gla .bd .lbl { transition: opacity 0.35s var(--ease); transition-delay: calc(var(--i) * 70ms); }
+      #gla .bd:not(.is-shown) g, #gla .bd:not(.is-shown) .lbl { opacity: 0; transition-delay: 0ms; }
+    ` + recurrent.css,
+    setup: recurrent.setup,
+  });
+})();
+</script>
+    <script>
+// pages.md § Kimi Delta Attention (KDA); content follows the former GDN section, with KDA's per-key gate.
+// S_t = S_(t-1) Diag(alpha_t) (I - beta_t |k_t><k_t|) + beta_t |v_t><k_t|: decay first, then erase and write.
+// Steps: 0 = the GLA update; 1 = "blanket forget, then add"; 2 = "But! S_t|k_t> = |v_t> is not strictly true";
+//        3 = earlier "writes" into the |k_t> subspace; 4 = "first erase" + the erase part of the delta-rule
+//        update; 5 = ", then write" + its write term; 6 = factored form; 7 = restore forget-gate
+//        (Diag(alpha_t) flies down from the GLA update to the right of every S_(t-1)); 8 = customize write
+//        strength (beta_t drops into erase and write).
+// Colours (deck/palette.js): q, k, v are deliberately not coloured here. Each phrase and its whole formula
+// part take the erase / write colour; only Diag(alpha_t) and beta_t keep their own. In the GLA recap,
+// "blanket forget" matches Diag(alpha_t) and "retrieve ... when queried ..." matches + |v_t><k_t| (write).
+(() => {
+  // A piece of a formula that opens up its own space when its step arrives.
+  const slot = (step, cls, tex) =>
+    `<span class="slot ${cls}" data-step="${step}" data-anim="fade"><span class="in">\\(${tex}\\)</span></span>`;
+  const diag = String.raw`\ca{\mathrm{Diag}(\alpha_t)}`;
+  const forget = () => slot(7, 'fly', diag);
+  const beta = () => slot(8, 'drop', String.raw`\cb{\beta_t}`);
+
+  // "+ (beta_t) |v_t><k_t|", identical on both lines; `step` reveals it after the rest of its line
+  const writeTerm = (step) =>
+    `<span class="write"${step ? ` data-step="${step}" data-anim="fade"` : ''}>${String.raw`\({} + {}\)`}${beta()}${String.raw`\(|v_t\rangle\langle k_t|\)`}</span>`;
+
+  const line = (step, lhs, erase, writeStep) => `
+    <div class="line" data-step="${step}">
+      <span class="lhs">${lhs}</span><span class="eq">\\(=\\)</span><span class="erase">${erase.join('')}</span>${writeTerm(writeStep)}
+    </div>`;
+
+  // S_t = S_{t-1} (Diag(alpha_t)) - (beta_t) S_{t-1} (Diag(alpha_t)) |k><k|
+  const expanded = [
+    String.raw`\(S_{t-1}\)`,
+    forget(),
+    String.raw`\({} - {}\)`,
+    beta(),
+    String.raw`\(S_{t-1}\)`,
+    forget(),
+    String.raw`\(|k_t\rangle\langle k_t|\)`,
+  ];
+  // = S_{t-1} (Diag(alpha_t)) (I - (beta_t) |k><k|)
+  const factored = [
+    String.raw`\(S_{t-1}\)`,
+    forget(),
+    String.raw`\((I - {}\)`,
+    beta(),
+    String.raw`\(|k_t\rangle\langle k_t|)\)`,
+  ];
+
+  Deck.slide({
+    id: 'kda',
+    title: 'Kimi Delta Attention',
+    html: `
+      <h2>Kimi Delta Attention <a class="cite" href="https://arxiv.org/abs/2510.26692" target="_blank" rel="noopener">Kimi Team, arXiv 2025</a></h2>
+
+      <div class="text">
+        <p class="prior">The GLA update <span class="formula">${String.raw`\(S_t = S_{t-1}\)`}<span class="source">${`\\(${diag}\\)`}</span><span class="write">${String.raw`\({} + |v_t\rangle\langle k_t|\)`}</span></span></p>
+        <p class="indent" data-step="1"><span class="alpha">blanket forget</span>, then add (<span class="write">retrieve ${String.raw`\(|v_t\rangle\)`} when queried ${String.raw`\(|k_t\rangle\)`}</span>)</p>
+
+        <p class="but" data-step="2">But! It's not strictly true that ${String.raw`\(S_t|k_t\rangle = |v_t\rangle\)`}</p>
+        <ul data-step="3">
+          <li>there are "writes" from earlier positions into the ${String.raw`\(|k_t\rangle\)`} subspace</li>
+        </ul>
+
+        <p class="update" data-step="4">Delta update: first <span class="erase">erase the content in ${String.raw`\(|k_t\rangle\)`} subspace</span><span data-step="5" data-anim="fade">, then <span class="write">write ${String.raw`\(|v_t\rangle\)`} into the ${String.raw`\(|k_t\rangle\)`} subspace</span></span></p>
+
+        <div class="eqn">
+          ${line(4, String.raw`\(S_t\)`, expanded, 5)}
+          ${line(6, '', factored)}
+        </div>
+
+        <p class="restore"><span data-step="7" data-anim="fade">restore <span class="alpha">forget-gate ${String.raw`\(\ca{\alpha_t}\)`}</span> (before erase-write)</span> <span data-step="8" data-anim="fade">and customize <span class="beta">write strength</span> ${String.raw`\(\cb{\beta_t = \sigma(W_\beta x_t)}\)`}</span></p>
+      </div>
+    `,
+    css: `
+      #kda h2 { margin-bottom: 28px; }
+      #kda .text { font-size: 25px; color: var(--ink); }
+      #kda .text p { margin: 0; }
+      #kda .prior .formula { margin-left: 10px; white-space: nowrap; }
+      #kda .text .indent { margin-top: 6px; padding-left: 40px; }
+      #kda .text .but { margin-top: 30px; }
+      #kda .text ul { margin-top: 8px; }
+      #kda .text ul > li { margin: 0; }
+      #kda .text .update { margin-top: 30px; }
+      #kda .erase { color: var(--c-erase); }
+      #kda .write { color: var(--c-write); }
+      #kda .alpha { color: var(--c-a); }
+      #kda .beta { color: var(--c-b); }
+
+      #kda .eqn { margin: 18px 0 0 40px; font-size: 29px; }
+      #kda .line { margin-bottom: 10px; white-space: nowrap; }
+      #kda .lhs { display: inline-block; width: 36px; text-align: right; }
+      #kda .eq { margin: 0 14px; }
+      #kda .text .restore { margin-top: 22px; }
+
+      /* inserted terms: width opens from 0, content is never clipped */
+      #kda .slot { display: inline-grid; grid-template-columns: 0fr; transition: grid-template-columns 0.45s var(--ease), opacity 0.3s var(--ease); }
+      #kda .slot.is-shown { grid-template-columns: 1fr; }
+      #kda .slot > .in { min-width: 0; white-space: nowrap; }
+
+      /* Diag(alpha_t) starts on top of its copy in the GLA update (--dx, --dy set in setup) */
+      #kda .fly > .in { translate: var(--dx, 0px) var(--dy, 0px); transition: translate 0.8s var(--ease); }
+      #kda .fly.is-shown > .in { translate: 0px 0px; }
+
+      /* beta_t drops in from above, slightly enlarged */
+      #kda .drop > .in { translate: 0px -24px; scale: 1.7; transition: translate 0.6s var(--ease) 0.15s, scale 0.6s var(--ease) 0.15s; }
+      #kda .drop.is-shown > .in { translate: 0px 0px; scale: 1; }
+    `,
+    setup({ el, onStep }) {
+      // Layout offsets ignore transforms, so these are design px whatever the slide's scale or animation state.
+      const position = (node) => {
+        let x = 0;
+        let y = 0;
+        for (let n = node; n; n = n.offsetParent) {
+          x += n.offsetLeft;
+          y += n.offsetTop;
+        }
+        return { x, y };
+      };
+      onStep(() => {
+        const source = el.querySelector('.source mjx-container');
+        if (!source) return; // MathJax not typeset yet
+        const from = position(source);
+        for (const node of el.querySelectorAll('.fly')) {
+          const target = node.querySelector('mjx-container');
+          if (!target) continue;
+          const to = position(target);
+          for (const other of node.closest('.line').querySelectorAll('.slot')) {
+            if (other === node) break;
+            to.x -= other.offsetWidth; // 0 while collapsed, as at the start of the flight
+          }
+          node.style.setProperty('--dx', `${from.x - to.x}px`);
+          node.style.setProperty('--dy', `${from.y - to.y}px`);
+        }
+      });
+    },
+  });
+})();
+</script>
+    <script>
+// Optional page, not in pages.md: GDN is KDA with one scalar forget gate per head.
+// Steps: 0 = the KDA update; 1 = the GDN update; 2 = which of q, k, v are L2-normalised.
+// Only the gate is coloured (alpha, deck/palette.js): Diag(alpha_t) in KDA, the scalar alpha_t in GDN.
+(() => {
+  const tex = (body) => `\\(${body}\\)`;
+  const delta = String.raw`(I - \beta_t|k_t\rangle\langle k_t|) + \beta_t|v_t\rangle\langle k_t|`;
+  const line = (step, name, formula) => `
+    <div class="line"${step ? ` data-step="${step}"` : ''}>
+      <span class="name">${name}</span>${tex(`S_t = ${formula}`)}
+    </div>`;
+
+  Deck.slide({
+    id: 'gdn',
+    title: 'Gated DeltaNet',
+    html: `
+      <h2>Gated DeltaNet <a class="cite" href="https://arxiv.org/abs/2412.06464" target="_blank" rel="noopener">Yang, ICLR 2025</a></h2>
+
+      <p>GDN is basically KDA with a <strong>scalar</strong> forget gate ${tex(String.raw`\ca{\alpha_t}`)} instead of one per key channel</p>
+
+      <div class="eqn">
+        ${line(0, 'KDA', String.raw`S_{t-1}\ca{\mathrm{Diag}(\alpha_t)}` + delta)}
+        ${line(1, 'GDN', String.raw`\ca{\alpha_t}S_{t-1}` + delta)}
+      </div>
+
+      <p class="norms" data-step="2">GDN and KDA ${tex('L_2')}-norms ${tex(String.raw`|q\rangle, |k\rangle`)}. None of them norms ${tex(String.raw`|v\rangle`)}</p>
+    `,
+    css: `
+      #gdn p { color: var(--ink); }
+      #gdn .eqn { margin: 28px 0 0; font-size: 30px; color: var(--ink); }
+      #gdn .line { margin-bottom: 22px; white-space: nowrap; }
+      #gdn .name { display: inline-block; width: 110px; font-size: 26px; font-weight: 650; }
+      #gdn .norms { margin-top: 24px; }
+    `,
+  });
+})();
+</script>
+    <script>
+// pages.md § GDN as online regression of L_2 KV-retrieval (no on-slide title; the GLA case is on the next page).
+// The delta rule as one gradient step on L_t(S_t) = 1/2 ||S_t|k_t> - |v_t>||^2.
+// The gradient is taken at S_(t-1); pages.md writes S_t, which would be the implicit update instead.
+// Steps: 0 = the question; 1 = "Consider the simplified GDN update"; 2 = the update, written out;
+//        3 = equivalently a gradient step (same line); 4 = the loss; 5 = its gradient;
+//        6 = the question collapses (the rest moves up) and model learning / online learning appears.
+// Colours: only the gradient (\cg, both as nabla L and written out); every symbol is ink.
+(() => {
+  const tex = (body) => `\\(\\displaystyle ${body}\\)`;
+  const k = String.raw`|k_t\rangle`;
+  const v = String.raw`|v_t\rangle`;
+  const residual = (S) => String.raw`${S}${k} - ${v}`;
+  const grad = (body) => String.raw`\cg{${body}}`;
+  const gradient = (S) => grad(String.raw`\big(${residual(S)}\big)\langle k_t|`);
+  const nabla = (S) => grad(String.raw`\nabla \mathcal{L}_t(${S})`);
+  const part = (step, body) => `<span data-step="${step}" data-anim="fade">${tex(body)}</span>`;
+
+  Deck.slide({
+    id: 'online-learning',
+    title: 'Online learning perspective',
+    html: `
+      <div class="intro" data-step-out="6" data-anim="fade">
+        <div><p>That's a lot to remember, is there some "compressed" perspective?</p></div>
+      </div>
+
+      <p class="consider" data-step="1">Consider the simplified GDN update</p>
+
+      <div class="update">${part(2, String.raw`S_t = S_{t-1} - \beta\,${gradient('S_{t-1}')}`)}${part(3, String.raw`{} \equiv S_{t-1} - \beta\,${nabla('S_{t-1}')}`)}</div>
+
+      <div class="loss">
+        ${part(4, String.raw`\mathcal{L}_t(S_t) = \dfrac{1}{2}\big\lVert ${residual('S_t')} \big\rVert^2`)}
+        ${part(5, String.raw`${nabla('S_t')} = ${gradient('S_t')}`)}
+      </div>
+
+      <div class="levels" data-step="6">
+        <p><strong>Model learning</strong> and <strong>online learning</strong>:</p>
+        <ul>
+          <li>through "seq time", the KV-state updates to optimize the <span class="theme">KV-retrieval objective</span></li>
+          <li>the retrieval objective is determined by ${String.raw`\(KV\)`}-proj and "meta-learned"</li>
+          <li>${String.raw`\(\beta_t\)`} corresponds to lr, ${String.raw`\(\alpha_t\)`} parameterizes weight decay; both meta-learnable</li>
+        </ul>
+      </div>
+    `,
+    css: `
+      #online-learning p { margin: 0; font-size: 28px; color: var(--ink); }
+
+      /* the opening question: its height (gap included) closes to 0, so the rest moves up */
+      #online-learning .intro { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.6s var(--ease), opacity 0.3s var(--ease); }
+      #online-learning .intro.is-shown { grid-template-rows: 1fr; }
+      #online-learning .intro > div { min-height: 0; overflow: hidden; }
+      #online-learning .intro p { padding-bottom: 36px; }
+
+      #online-learning .update { margin: 36px 0 0 40px; font-size: 31px; color: var(--ink); white-space: nowrap; }
+      #online-learning .loss { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 72px; margin: 40px 0 0 40px; font-size: 30px; color: var(--ink); white-space: nowrap; }
+
+      #online-learning .levels { margin-top: 64px; }
+      #online-learning .levels.is-shown { transition-delay: 0.2s; }
+      #online-learning .levels ul { margin-top: 14px; color: var(--ink); }
+      #online-learning .levels li { margin-bottom: 14px; }
+      #online-learning .levels .theme { white-space: nowrap; }
+    `,
+  });
+})();
+</script>
+    <script>
+// pages.md § Online learning perspective [ctd]: the GLA update without alpha_t as a gradient step on
+// the linear (dot-product) loss L_t(S_t) = -<v_t|S_t|k_t>.
+// Steps: 0 = "dot product instead of L_2" + the loss; 1 = its gradient; 2 = the update;
+//        3 = equivalently a gradient step (same line) + "beta can be absorbed into V-proj".
+// Colours: none, everything is ink.
+(() => {
+  const tex = (body) => `\\(\\displaystyle ${body}\\)`;
+  const k = String.raw`|k_t\rangle`;
+  const v = String.raw`|v_t\rangle`;
+  const bra_k = String.raw`\langle k_t|`;
+  const part = (step, body) => `<span${step ? ` data-step="${step}" data-anim="fade"` : ''}>${tex(body)}</span>`;
+
+  Deck.slide({
+    id: 'online-learning-gla',
+    title: 'Online learning perspective: GLA',
+    html: `
+      <p>Linear attention evaluates retrievals ${String.raw`\(S_t|k_t\rangle\)`} by dot product instead of ${String.raw`\(L_2\)`}.</p>
+
+      <div class="loss">
+        ${part(0, String.raw`\mathcal{L}_t(S_t) = -\langle v_t|S_t${k}`)}
+        ${part(1, String.raw`\nabla \mathcal{L}_t(S_t) = -${v}${bra_k}`)}
+      </div>
+
+      <div class="update">${part(2, String.raw`S_t = S_{t-1} + ${v}${bra_k}`)}${part(3, String.raw`{} \equiv S_{t-1} - \nabla \mathcal{L}_t(S_{t-1})`)}</div>
+
+      <p class="absorb" data-step="3">The online lr ${String.raw`\(\beta\)`} can be absorbed into ${String.raw`\(V\)`}-proj w.l.o.g.</p>
+    `,
+    css: `
+      #online-learning-gla p { margin: 0; font-size: 28px; color: var(--ink); }
+      #online-learning-gla .loss { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 72px; margin: 56px 0 0 40px; font-size: 30px; color: var(--ink); white-space: nowrap; }
+      #online-learning-gla .update { margin: 56px 0 0 40px; font-size: 31px; color: var(--ink); white-space: nowrap; }
+      #online-learning-gla .absorb { margin-top: 56px; }
+    `,
+  });
+})();
+</script>
+    <script>
+// pages.md § Generalizing (cites the TTT paper). Replace the linear retrieval S_t|k_t> by f_(S_t)(k_t) and
+// SGD by any optimiser.
+// Diagram: x = sequence (one column per token), y = one block's forward pass (x_t -> k_t, v_t, q_t -> o_t)
+// and the gradient update of its state: L_t is taken at S_(t-1) with k_t, v_t; its gradient and S_(t-1)
+// go through the optimiser to give S_t.
+// Steps: 0 = linear retrieval?; 1 = f_(S_t); 2 = SGD?; 3-5 = first token: projections, update, readout;
+//        6, 7 = one click per further token.
+// Colours: symbols as in deck/palette.js (k, v, q); x, o, S, L and the gradient are ink.
+(() => {
+  const W = 1088;
+  const H = 308;
+  const Y = { o: 14, s: 86, loss: 166, kvq: 230, x: 292 };   // row centres
+  const CELL = 11;
+  const GAP = 3;
+  const GRID = 4 * (CELL + GAP) - GAP;
+  const HALF = GRID / 2;
+  const OPT = 17;                                             // optimiser radius
+  const FIRST = 60;                                           // centre of the incoming state
+  const COLUMNS = [
+    { x: 345, t: 't-1', prev: 't-2', steps: { project: 3, update: 4, read: 5 } },
+    { x: 640, t: 't', prev: 't-1', steps: { project: 6, update: 6, read: 6 } },
+    { x: 935, t: 't+1', prev: 't', steps: { project: 7, update: 7, read: 7 } },
+  ];
+
+  const fade = (step) => `data-step="${step}" data-anim="fade"`;
+
+  // straight or elbowed connector through `points`, with a chevron at its end
+  const arrow = (points, cls = '') => {
+    const [x1, y1] = points[points.length - 2];
+    const [x2, y2] = points[points.length - 1];
+    const a = Math.atan2(y2 - y1, x2 - x1);
+    const wing = (side) => `${(x2 - 7 * Math.cos(a + side)).toFixed(1)} ${(y2 - 7 * Math.sin(a + side)).toFixed(1)}`;
+    return `<path class="edge ${cls}" d="M${points.map((p) => p.join(' ')).join('L')}" />`
+      + `<path class="head" d="M${wing(0.6)}L${x2} ${y2}L${wing(-0.6)}" />`;
+  };
+
+  // the state as a 4 x 4 cell grid, shaded differently for each time step
+  const state = (x, seed) => Array.from({ length: 16 }, (_, i) => {
+    const a = 0.12 + 0.55 * Math.abs(Math.sin(i * 2.3 + seed * 1.7 + 1));
+    return `<rect class="cell" x="${x - HALF + (i % 4) * (CELL + GAP)}" y="${Y.s - HALF + Math.floor(i / 4) * (CELL + GAP)}" width="${CELL}" height="${CELL}" rx="2.5" style="--a:${a.toFixed(2)}" />`;
+  }).join('');
+
+  const svg = [];
+  const labels = [];
+  const label = (step, x, y, tex, cls = '') =>
+    labels.push(`<div class="lbl ${cls}" ${fade(step)} style="left:${x}px; top:${y}px">\\(${tex}\\)</div>`);
+  const group = (step, body) => svg.push(`<g ${fade(step)}>${body}</g>`);
+  const stateLabel = (step, x, t) => label(step, x + HALF + 4, Y.s - 20, `S_{${t}}`, 'left');
+
+  group(3, state(FIRST, 0));
+  stateLabel(3, FIRST, 't-2');
+
+  COLUMNS.forEach(({ x, t, prev, steps }, i) => {
+    const prevX = i ? COLUMNS[i - 1].x : FIRST;
+    const opt = x - 105;
+    const tap = x - 162;
+    const k = x - 138;
+    const v = x - 72;
+
+    // forward: x_t -> k_t, v_t, q_t
+    group(steps.project, [[k + 12, k], [v, v], [x - 52, x - 8]]
+      .map(([from, to]) => arrow([[from === v ? v : from === k + 12 ? x - 90 : x - 52, Y.x - 12], [to, Y.kvq + 15]]))
+      .join(''));
+    label(steps.project, x - 72, Y.x, `x_{${t}}`);
+    label(steps.project, k, Y.kvq, String.raw`\ck{k_{${t}}}`);
+    label(steps.project, v, Y.kvq, String.raw`\cv{v_{${t}}}`);
+    label(steps.project, x, Y.kvq, String.raw`\cq{q_{${t}}}`);
+
+    // update: (S_(t-1), k_t, v_t) -> L_t -> gradient -> optimiser -> S_t
+    group(steps.update, [
+      arrow([[prevX + HALF + 4, Y.s], [opt - OPT - 3, Y.s]]),
+      `<circle class="tap" cx="${tap}" cy="${Y.s}" r="3" />`,
+      arrow([[tap, Y.s], [tap, Y.loss], [opt - 29, Y.loss]]),
+      arrow([[k + 6, Y.kvq - 15], [opt - 13, Y.loss + 19]]),
+      arrow([[v - 6, Y.kvq - 15], [opt + 13, Y.loss + 19]]),
+      `<rect class="node" x="${opt - 26}" y="${Y.loss - 16}" width="52" height="32" rx="9" />`,
+      arrow([[opt, Y.loss - 19], [opt, Y.s + OPT + 3]], 'grad'),
+      `<circle class="node" cx="${opt}" cy="${Y.s}" r="${OPT}" />`,
+      `<text class="opt" x="${opt}" y="${Y.s}">opt</text>`,
+      arrow([[opt + OPT + 2, Y.s], [x - HALF - 5, Y.s]]),
+      state(x, i + 1),
+    ].join(''));
+    label(steps.update, opt, Y.loss, String.raw`\mathcal{L}_{${t}}`);
+    label(steps.update, opt + 8, (Y.s + Y.loss) / 2, String.raw`\nabla \mathcal{L}_{${t}}`, 'left small');
+    stateLabel(steps.update, x, t);
+
+    // readout: o_t = f_(S_t)(q_t)
+    group(steps.read, arrow([[x, Y.kvq - 15], [x, Y.s + HALF + 5]]) + arrow([[x, Y.s - HALF - 5], [x, Y.o + 18]]));
+    label(steps.read, x, Y.o, String.raw`o_{${t}} = f_{S_{${t}}}(\cq{q_{${t}}})`);
+  });
+
+  const end = COLUMNS[COLUMNS.length - 1];
+  group(end.steps.read, arrow([[end.x + HALF + 4, Y.s], [W - 42, Y.s]]));
+  label(end.steps.read, W - 18, Y.s, String.raw`\cdots`);
+
+  const cite = (arxiv, text) =>
+    `<a class="cite" href="https://arxiv.org/abs/${arxiv}" target="_blank" rel="noopener">${text}</a>`;
+
+  Deck.slide({
+    id: 'generalizing',
+    title: 'Generalizing',
+    html: `
+      <h2>Generalizing ${cite('2407.04620', 'Sun, ICML 2025')}</h2>
+
+      <div class="text">
+        <p>Why restrict ourselves to a linear retrieval function ${String.raw`\(\cv{|\hat v_t\rangle} = S_t\ck{|k_t\rangle}\)`}?</p>
+        <p data-step="1">We can use an MLP, or more generally ${String.raw`\(\cv{|\hat v_t\rangle} = f_{S_t}(\ck{k_t})\)`}</p>
+        <p data-step="2">Similarly, why use SGD? We can also use momentum, AdamW, Muon, ... a whole cottage industry</p>
+      </div>
+
+      <div class="viz" style="width:${W}px; height:${H}px"
+           aria-label="Along the sequence, each token x_t makes k_t, v_t, q_t; the loss of the previous state on k_t, v_t gives a gradient, an optimiser turns it and the previous state into S_t, and the output is f_(S_t)(q_t)">
+        <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${svg.join('')}</svg>
+        ${labels.join('')}
+      </div>
+    `,
+    css: `
+      #generalizing .slide-canvas { padding-bottom: 48px; }
+      #generalizing h2 { margin-bottom: 36px; }
+      #generalizing .text { font-size: 24px; letter-spacing: -0.01em; color: var(--ink); }
+      #generalizing .text p { margin: 0; }
+      #generalizing .text p + p { margin-top: 16px; }
+
+      #generalizing .viz { position: relative; flex: none; margin-top: auto; }
+      #generalizing .viz > svg { display: block; overflow: visible; }
+      #generalizing .cell { fill: rgb(var(--rgb-x) / var(--a)); }
+      #generalizing .edge, #generalizing .head { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+      #generalizing .edge.grad { stroke: var(--ink); stroke-dasharray: 5 4; }
+      #generalizing .edge.grad + .head { stroke: var(--ink); }
+      #generalizing .tap { fill: var(--muted); }
+      #generalizing .node { fill: #fff; stroke: var(--muted); stroke-width: 1.25; }
+      #generalizing .opt { fill: var(--ink); font-size: 14px; font-weight: 600; text-anchor: middle; dominant-baseline: central; }
+
+      #generalizing .lbl { position: absolute; transform: translate(-50%, -50%); font-size: 20px; line-height: 1; color: var(--ink); white-space: nowrap; }
+      #generalizing .lbl.left { transform: translate(0, -50%); }
+      #generalizing .lbl.small { font-size: 17px; }
+      #generalizing .lbl mjx-container { margin: 0; }
+    `,
+  });
+})();
+</script>
+    <script>
+// pages.md § TTT interpretation of attention: the state is the KV-cache; the readout solves a
+// kernel-weighted L_2 regression at query time, whose solution is softmax attention.
+// Steps: 0 = the state; 1 = computation at readout time; 2 = the estimator as an argmin;
+//        3 = its closed form (same line); 4 = sliding-window attention; 5 = the two update / readout pairs.
+// Colours: none, everything is ink. Indices: s = past (key) position, r = normaliser dummy.
+(() => {
+  const tex = (body) => `\\(\\displaystyle ${body}\\)`;
+  const part = (step, body) => `<span data-step="${step}" data-anim="fade">${tex(body)}</span>`;
+  const weight = (s) => String.raw`e^{\langle q_t|k_${s}\rangle}`;
+
+  Deck.slide({
+    id: 'ttt-attention',
+    title: 'TTT interpretation of attention',
+    html: `
+      <h2>TTT interpretation of attention <a class="cite" href="https://arxiv.org/abs/2407.04620" target="_blank" rel="noopener">Sun, ICML 2025</a></h2>
+
+      <p>The "state" is the KV-cache ${String.raw`\(\{|k_s\rangle, |v_s\rangle\}_{s \leq t}\)`}; append-only write.</p>
+      <p data-step="1">Computation happens at <span class="theme">readout time</span>, using a kernel estimator.</p>
+
+      <div class="estimator">${part(2, String.raw`|\hat v(q_t)\rangle = \operatorname*{argmin}_{|v\rangle} \sum_{s \leq t} ${weight('s')} \big\lVert |v\rangle - |v_s\rangle \big\rVert^2`)}${part(3, String.raw`{} = \dfrac{\sum_{s \leq t} ${weight('s')} |v_s\rangle}{\sum_{r \leq t} ${weight('r')}}`)}</div>
+
+      <p class="swa" data-step="4">SWA just keeps a queue buffer.</p>
+
+      <div class="summary" data-step="5">
+        <p><span class="theme">KDA / GLA</span>: update by gradient descent on online objective, readout by forward</p>
+        <p><span class="theme">Attn</span>: update by append, readout by kernel estimator</p>
+      </div>
+    `,
+    css: `
+      #ttt-attention p { margin: 0; font-size: 28px; color: var(--ink); }
+      #ttt-attention p + p { margin-top: 24px; }
+      #ttt-attention .estimator { margin: 36px 0 0 40px; font-size: 30px; color: var(--ink); white-space: nowrap; }
+      #ttt-attention .swa { margin-top: 32px; }
+      #ttt-attention .summary { margin-top: 44px; }
+      #ttt-attention .summary p + p { margin-top: 12px; }
+    `,
+  });
+})();
+</script>
+    <script>
+// pages.md § Sparsity: mixture of memories. A router weighs the memories and only the top-k are
+// written and read. The per-memory update (e.g. KDA) is abstracted; the router, the scalar weighting
+// and k_t, v_t, q_t are not drawn.
+// Diagram (3 memories, top-2): x = sequence, inputs at the bottom, outputs at the top. One lane per
+// memory carries its state to the right, and a token's states sit in one column. Each token has two
+// parallel arrows, one per chosen memory: each writes its memory from below and reads it upwards,
+// passing under the token's other state. A gap in a lane means the arrows do not touch it.
+// Steps: 0 = "an orthogonal plug-on"; 1 = router + top-k, and the initial states; 2.. = one token
+//        per click.
+// Colours: one per memory (deck/palette.js mem1..3) for its states, lane and read / write arrows;
+// everything else is ink.
+(() => {
+  // the two memories chosen by tokens 1, 2, ... (top lane first)
+  const CHOICE = [[0, 1], [1, 2], [0, 2], [0, 1], [1, 2], [1, 2], [0, 2], [0, 1]];
+  const W = 1088;
+  const H = 382;
+  const Y = { o: 12, lanes: [88, 184, 280], x: 368 }; // row centres
+  const CELL = 12;
+  const GAP = 3;
+  const GRID = 3 * (CELL + GAP) - GAP;
+  const REACH = GRID / 2 + 4;                  // half-width a state takes up on its lane
+  const FIRST = 90;                            // centre of the initial states
+  const COL = { first: 192, step: 113 };
+  const ARM = 8;                               // a token's two arrows sit at -ARM and +ARM
+
+  const fade = (step) => `data-step="${step}" data-anim="fade"`;
+  const path = (points, cls = 'edge') => `<path class="${cls}" d="M${points.map((p) => p.join(' ')).join('L')}" />`;
+  const arrow = (points) => {
+    const [x1, y1] = points[points.length - 2];
+    const [x2, y2] = points[points.length - 1];
+    const a = Math.atan2(y2 - y1, x2 - x1);
+    const wing = (side) => [x2 - 7 * Math.cos(a + side), y2 - 7 * Math.sin(a + side)].map((v) => v.toFixed(1));
+    return path(points) + path([wing(0.6), [x2, y2], wing(-0.6)]);
+  };
+  // a state as a 3 x 3 cell grid; the shading changes only when the state is written
+  const state = (x, y, seed) => Array.from({ length: 9 }, (_, i) => {
+    const a = 0.2 + 0.7 * Math.abs(Math.sin(i * 2.3 + seed * 1.7 + 1));
+    return `<rect class="cell" x="${x - GRID / 2 + (i % 3) * (CELL + GAP)}" y="${y - GRID / 2 + Math.floor(i / 3) * (CELL + GAP)}" width="${CELL}" height="${CELL}" rx="3" style="--a:${a.toFixed(2)}" />`;
+  }).join('');
+
+  const svg = [];
+  const labels = [];
+  const group = (step, body) => svg.push(`<g ${fade(step)}>${body}</g>`);
+  const memory = (m, body) => `<g class="m${m}">${body}</g>`; // takes memory m's colour
+  const label = (step, x, y, tex, cls = '') =>
+    labels.push(`<div class="lbl ${cls}" ${fade(step)} style="left:${x}px; top:${y}px">${tex}</div>`);
+  const math = (tex) => `\\(${tex}\\)`;
+
+  Y.lanes.forEach((y, m) => {
+    group(1, memory(m, state(FIRST, y, m)));
+    label(1, FIRST - REACH - 10, y, math(`S^{(${m + 1})}`), `before m${m}`);
+  });
+
+  let reached = FIRST + REACH;                 // right end of the lanes so far
+  CHOICE.forEach((chosen, i) => {
+    const t = i + 1;
+    const cx = COL.first + i * COL.step;
+    const lanes = Y.lanes.map((y, m) => memory(m, chosen.includes(m)
+      ? arrow([[reached, y], [cx - REACH - 1, y]])
+      : path([[reached, y], [cx + REACH, y]])));   // not chosen: carried past this token
+    // the top choice takes the left arrow
+    const picks = chosen.map((m, slot) => {
+      const x = cx + (slot ? ARM : -ARM);
+      const y = Y.lanes[m];
+      return {
+        m,
+        y,
+        write: [[x, Y.x - 17], [x, y + REACH + 1]],   // x_t -> state
+        read: [[x, y - REACH - 1], [x, Y.o + 17]],    // state -> o_t
+      };
+    });
+
+    group(i + 2, [
+      ...lanes,
+      ...picks.flatMap((p) => [path(p.write, 'halo'), path(p.read, 'halo')]), // all gaps first
+      ...picks.map((p) => memory(p.m, arrow(p.write) + arrow(p.read))),
+      // states last, on an opaque backing, so the other arrow passes under them
+      ...picks.map((p) => `<rect class="backing" x="${cx - GRID / 2 - 2}" y="${p.y - GRID / 2 - 2}" width="${GRID + 4}" height="${GRID + 4}" rx="5" />`
+        + memory(p.m, state(cx, p.y, 2 + i * 3 + p.m))),
+    ].join(''));
+    label(i + 2, cx, Y.x, math(`x_{${t}}`));
+    label(i + 2, cx, Y.o, math(`o_{${t}}`));
+    reached = cx + REACH;
+  });
+
+  const last = CHOICE.length + 1;
+  Y.lanes.forEach((y, m) => {
+    group(last, memory(m, arrow([[reached, y], [W - 40, y]])));
+    label(last, W - 16, y, math(String.raw`\cdots`), `m${m}`);
+  });
+
+  Deck.slide({
+    id: 'mom',
+    title: 'Sparsity: mixture of memories',
+    html: `
+      <h2>Sparsity: mixture of memories <a class="cite" href="https://arxiv.org/abs/2502.13685" target="_blank" rel="noopener">Du, ICLR 2026</a></h2>
+
+      <div class="text">
+        <p>An orthogonal plug-on to a base mixer: <span class="theme">MoE test-time training</span></p>
+        <ul>
+          <li data-step="1">a router-proj decides ${String.raw`\(|w_t\rangle = \operatorname{softmax} W_e|x_t\rangle\)`}; top-${String.raw`\(k\)`} read-write weighted by ${String.raw`\(|w_t\rangle\)`}</li>
+        </ul>
+      </div>
+
+      <div class="viz" style="width:${W}px; height:${H}px"
+           aria-label="Three memory states carried along the sequence; each token writes and reads its two chosen memories, and the third is carried past unchanged">
+        <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${svg.join('')}</svg>
+        ${labels.join('')}
+      </div>
+    `,
+    css: `
+      #mom .slide-canvas { padding-bottom: 40px; }
+      #mom h2 { margin-bottom: 32px; }
+      #mom .text { font-size: 26px; color: var(--ink); }
+      #mom .text p { margin: 0 0 12px; }
+      #mom .text ul > li { margin: 0; font-size: 23px; }
+
+      #mom .viz { position: relative; flex: none; margin-top: auto; }
+      #mom .viz > svg { display: block; overflow: visible; }
+      #mom .m0 { --c: var(--rgb-mem1); }
+      #mom .m1 { --c: var(--rgb-mem2); }
+      #mom .m2 { --c: var(--rgb-mem3); }
+      #mom .cell { fill: rgb(var(--c) / var(--a)); }
+      #mom .edge { fill: none; stroke: rgb(var(--c)); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+      #mom .halo { fill: none; stroke: #fff; stroke-width: 17; }
+      #mom .backing { fill: #fff; }
+
+      #mom .lbl { position: absolute; transform: translate(-50%, -50%); font-size: 22px; line-height: 1; color: var(--ink); white-space: nowrap; }
+      #mom .lbl.before { transform: translate(-100%, -50%); }
+      #mom .lbl.m0, #mom .lbl.m1, #mom .lbl.m2 { color: rgb(var(--c)); }
+      #mom .lbl mjx-container { margin: 0; }
+    `,
+  });
+})();
+</script>
+
+    <script>Deck.mount();</script>
+  </body>
+</html>
