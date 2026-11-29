@@ -1714,7 +1714,7 @@ Deck.slide({
 })();
 </script>
     <script>
-// pages.md § Generalizing (cites the TTT paper). Replace the linear retrieval S_t|k_t> by f_(S_t)(k_t) and
+// pages.md § Training at Test Time (formerly "Generalizing"; cites the TTT paper). Replace the linear retrieval S_t|k_t> by f_(S_t)(k_t) and
 // SGD by any optimiser.
 // Diagram: x = sequence (one column per token), y = one block's forward pass (x_t -> k_t, v_t, q_t -> o_t)
 // and the gradient update of its state: L_t is taken at S_(t-1) with k_t, v_t; its gradient and S_(t-1)
@@ -1814,9 +1814,9 @@ Deck.slide({
 
   Deck.slide({
     id: 'generalizing',
-    title: 'Generalizing',
+    title: 'Training at Test Time',
     html: `
-      <h2>Generalizing ${cite('2407.04620', 'Sun, ICML 2025')}</h2>
+      <h2>Training at Test Time ${cite('2407.04620', 'Sun, ICML 2025')}</h2>
 
       <div class="text">
         <p>Why restrict ourselves to a linear retrieval function ${String.raw`\(\cv{|\hat v_t\rangle} = S_t\ck{|k_t\rangle}\)`}?</p>
@@ -1856,7 +1856,7 @@ Deck.slide({
 })();
 </script>
     <script>
-// pages.md § TTT interpretation of attention: the state is the KV-cache; the readout solves a
+// pages.md § Reinterpreting attention: the state is the KV-cache; the readout solves a
 // kernel-weighted L_2 regression at query time, whose solution is softmax attention.
 // Steps: 0 = the state; 1 = computation at readout time; 2 = the estimator as an argmin;
 //        3 = its closed form (same line); 4 = sliding-window attention; 5 = the two update / readout pairs.
@@ -1868,9 +1868,9 @@ Deck.slide({
 
   Deck.slide({
     id: 'ttt-attention',
-    title: 'TTT interpretation of attention',
+    title: 'Reinterpreting attention',
     html: `
-      <h2>TTT interpretation of attention <a class="cite" href="https://arxiv.org/abs/2407.04620" target="_blank" rel="noopener">Sun, ICML 2025</a></h2>
+      <h2>Reinterpreting attention <a class="cite" href="https://arxiv.org/abs/2407.04620" target="_blank" rel="noopener">Sun, ICML 2025</a></h2>
 
       <p>The "state" is the KV-cache ${String.raw`\(\{|k_s\rangle, |v_s\rangle\}_{s \leq t}\)`}; append-only write.</p>
       <p data-step="1">Computation happens at <span class="theme">readout time</span>, using a kernel estimator.</p>
@@ -1896,23 +1896,24 @@ Deck.slide({
 })();
 </script>
     <script>
-// pages.md § Sparsity: mixture of memories. A router weighs the memories and only the top-k are
+// pages.md § Mixture of Memories. A router weighs the memories and only the top-k are
 // written and read. The per-memory update (e.g. KDA) is abstracted; the router, the scalar weighting
 // and k_t, v_t, q_t are not drawn.
 // Diagram (3 memories, top-2): x = sequence, inputs at the bottom, outputs at the top. One lane per
 // memory carries its state to the right, and a token's states sit in one column. Each token has two
 // parallel arrows, one per chosen memory: each writes its memory from below and reads it upwards,
 // passing under the token's other state. A gap in a lane means the arrows do not touch it.
-// Steps: 0 = "an orthogonal plug-on"; 1 = router + top-k, and the initial states; 2.. = one token
-//        per click.
+// Formulas: the read is the w-weighted sum over the chosen memories; the write regresses each
+// chosen memory on (k_t, v_t) separately, weighted by w (no coupling between memories).
+// Steps: 0 = router + top-k; 1 = o_t, L_t, and the initial states; 2.. = one token per click.
 // Colours: one per memory (deck/palette.js mem1..3) for its states, lane and read / write arrows;
 // everything else is ink.
 (() => {
   // the two memories chosen by tokens 1, 2, ... (top lane first)
   const CHOICE = [[0, 1], [1, 2], [0, 2], [0, 1], [1, 2], [1, 2], [0, 2], [0, 1]];
   const W = 1088;
-  const H = 382;
-  const Y = { o: 12, lanes: [88, 184, 280], x: 368 }; // row centres
+  const H = 350;
+  const Y = { o: 12, lanes: [82, 170, 258], x: 336 }; // row centres
   const CELL = 12;
   const GAP = 3;
   const GRID = 3 * (CELL + GAP) - GAP;
@@ -1987,18 +1988,22 @@ Deck.slide({
     label(last, W - 16, y, math(String.raw`\cdots`), `m${m}`);
   });
 
+  const tex = (body) => `\\(\\displaystyle ${body}\\)`;
+  const chosen = String.raw`\sum_{e \in \text{top-}k}`;
+  const formulas = [
+    String.raw`|o_t\rangle = ${chosen} w_t^{(e)} S_t^{(e)} |q_t\rangle`,
+    String.raw`\mathcal{L}_t = ${chosen} w_t^{(e)} \dfrac{1}{2} \big\lVert |v_t\rangle - S_t^{(e)} |k_t\rangle \big\rVert^2`,
+  ];
+
   Deck.slide({
     id: 'mom',
-    title: 'Sparsity: mixture of memories',
+    title: 'Mixture of Memories',
     html: `
-      <h2>Sparsity: mixture of memories <a class="cite" href="https://arxiv.org/abs/2502.13685" target="_blank" rel="noopener">Du, ICLR 2026</a></h2>
+      <h2>Mixture of Memories <a class="cite" href="https://arxiv.org/abs/2502.13685" target="_blank" rel="noopener">Du, ICLR 2026</a></h2>
 
-      <div class="text">
-        <p>An orthogonal plug-on to a base mixer: <span class="theme">MoE test-time training</span></p>
-        <ul>
-          <li data-step="1">a router-proj decides ${String.raw`\(|w_t\rangle = \operatorname{softmax} W_e|x_t\rangle\)`}; top-${String.raw`\(k\)`} read-write weighted by ${String.raw`\(|w_t\rangle\)`}</li>
-        </ul>
-      </div>
+      <p class="router">A router-proj decides ${String.raw`\(|w_t\rangle = \operatorname{softmax} W_e|x_t\rangle\)`} with top-${String.raw`\(k\)`} read-write: <span class="theme">MoE</span>.</p>
+
+      <div class="formulas" data-step="1">${formulas.map((f) => `<span>${tex(f)}</span>`).join('')}</div>
 
       <div class="viz" style="width:${W}px; height:${H}px"
            aria-label="Three memory states carried along the sequence; each token writes and reads its two chosen memories, and the third is carried past unchanged">
@@ -2008,10 +2013,9 @@ Deck.slide({
     `,
     css: `
       #mom .slide-canvas { padding-bottom: 40px; }
-      #mom h2 { margin-bottom: 32px; }
-      #mom .text { font-size: 26px; color: var(--ink); }
-      #mom .text p { margin: 0 0 12px; }
-      #mom .text ul > li { margin: 0; font-size: 23px; }
+      #mom h2 { margin-bottom: 36px; }
+      #mom .router { margin: 0; color: var(--ink); }
+      #mom .formulas { display: flex; align-items: center; gap: 72px; margin-top: 28px; padding-left: 40px; font-size: 22px; color: var(--ink); white-space: nowrap; }
 
       #mom .viz { position: relative; flex: none; margin-top: auto; }
       #mom .viz > svg { display: block; overflow: visible; }
@@ -2027,6 +2031,53 @@ Deck.slide({
       #mom .lbl.before { transform: translate(-100%, -50%); }
       #mom .lbl.m0, #mom .lbl.m1, #mom .lbl.m2 { color: rgb(var(--c)); }
       #mom .lbl mjx-container { margin: 0; }
+    `,
+  });
+})();
+</script>
+    <script>
+// pages.md § Triadic linear attention: E copies of the memory, addressed jointly by a router (second
+// key) and the content key. The copies predict v_t together: the sum sits inside the norm, which is
+// what adds the off-diagonal (memory-to-memory) update terms compared with a mixture of memories.
+// Steps: 0 = KDA states; 1 = "consider E copies"; 2 = o_t and L_t; 3 = first interpretation;
+//        4 = second interpretation.
+// Colours: none, everything is ink. e indexes the memory copy; r = read router, w = write router.
+(() => {
+  const tex = (body) => `\\(\\displaystyle ${body}\\)`;
+  const math = (body) => `\\(${body}\\)`;
+  // the router-weighted sum of the copies applied to `x`; reads and writes have their own router
+  const mixed = (router, x) => String.raw`\sum_{e} ${router}_t^{(e)} S_t^{(e)} |${x}_t\rangle`;
+  const formulas = [
+    String.raw`|o_t\rangle = ${mixed('r', 'q')}`,
+    String.raw`\mathcal{L}_t = \dfrac{1}{2} \big\lVert |v_t\rangle - ${mixed('w', 'k')} \big\rVert^2`,
+  ];
+
+  Deck.slide({
+    id: 'triadic',
+    title: 'Triadic linear attention',
+    html: `
+      <h2>Triadic linear attention <a class="cite" href="https://arxiv.org/abs/2609.36529" target="_blank" rel="noopener">Sieberling, arXiv 2026</a></h2>
+
+      <p>Let ${math('d')} be the kv head-dim. KDA states are ${math(String.raw`\mathbb{R}^d \to \mathbb{R}^d`)}.</p>
+      <p data-step="1">Consider ${math('E')} copies of the memory, states ${math(String.raw`\mathbb{R}^E \times \mathbb{R}^d \to \mathbb{R}^d`)} with</p>
+
+      <div class="formulas" data-step="2">${formulas.map((f) => `<span>${tex(f)}</span>`).join('')}</div>
+
+      <div class="readings">
+        <p data-step="3">Two approx. interpretations:</p>
+        <ul>
+          <li data-step="3">using a ${math('dE')}-sized value-retrieval key dimension, kron-factorized to ${math('d + E')} instead</li>
+          <li data-step="4">MoM with full decoupled reads ${math(String.raw`|r_t\rangle`)} and writes ${math(String.raw`|w_t\rangle`)} <span class="aside">(differs by off-diagonal term)</span></li>
+        </ul>
+      </div>
+    `,
+    css: `
+      #triadic p { margin: 0; color: var(--ink); }
+      #triadic p + p { margin-top: 16px; }
+      #triadic .formulas { display: flex; align-items: center; gap: 72px; margin: 32px 0 0 40px; font-size: 28px; color: var(--ink); white-space: nowrap; }
+      #triadic .readings { margin-top: 44px; }
+      #triadic .readings ul { margin-top: 14px; color: var(--ink); }
+      #triadic .aside { font-size: 20px; color: var(--muted); white-space: nowrap; }
     `,
   });
 })();
