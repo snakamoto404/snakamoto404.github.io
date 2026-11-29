@@ -903,45 +903,49 @@ Deck.slide({
 });
 </script>
     <script>
-// pages.md § 2 (outline)
+// pages.md § 2 (untitled outline)
+// Steps: 0 = the variants listed by name; 1 = the names are crossed out, then replaced in place.
 Deck.slide({
   id: 'outline',
   title: 'Outline',
   html: String.raw`
-    <ol class="agenda">
+    <p class="theme">Semantics</p>
+    <ul>
+      <li>from attention to linear attention</li>
       <li>
-        <span class="text">From full to linear attention</span>
-        <span class="sub">kernel interpretation - associativity</span>
+        <span class="swap">
+          <span class="old" data-step-out="1">GLA, GDN, KDA, TTT, MoM, Triadic</span>
+          <span class="new" data-step="1" data-anim="fade">contextualizing linear attn variants</span>
+        </span>
       </li>
-      <li><span class="text">Gated Linear Attention (GLA) and Delta Nets (GDN)</span></li>
-      <li><span class="text">An online learning perspective (Titans and Miras)</span></li>
-      <li><span class="text">Kimi Delta Attention (KDA) and TTT</span></li>
-      <li><span class="text">Sparsity: mixture of memories (MoM) and Triadic Linear Attention</span></li>
-      <li><span class="text">MSARs</span></li>
-    </ol>
+    </ul>
+    <p class="engineering"><span class="theme">Engineering</span>: scanning and chunking.</p>
   `,
   css: `
-    #outline .slide-canvas { justify-content: center; }
-    #outline .agenda { margin: 0; padding: 0; list-style: none; counter-reset: agenda; }
-    #outline .agenda > li {
-      counter-increment: agenda;
-      display: grid;
-      grid-template-columns: 56px 1fr;
-      margin-bottom: 26px;
+    #outline .slide-canvas { justify-content: center; font-size: 32px; color: var(--ink); }
+    #outline p { margin: 0; }
+    #outline ul { margin: 18px 0 48px; }
+
+    /* both phrases share one cell, so nothing shifts when one replaces the other */
+    #outline .swap { display: inline-grid; justify-items: start; }
+    #outline .swap > span { grid-area: 1 / 1; }
+
+    /* cross out, hold, fade out, then the replacement fades in */
+    #outline .old { position: relative; }
+    #outline .old::after {
+      content: "";
+      position: absolute;
+      left: -2px;
+      right: -2px;
+      top: 53%;
+      height: 2.5px;
+      background: currentColor;
+      transform: scaleX(0);
+      transform-origin: left;
     }
-    #outline .agenda > li:last-child { margin-bottom: 0; }
-    #outline .agenda > li::before {
-      content: counter(agenda, decimal-leading-zero);
-      grid-row: span 2;
-      padding-top: 6px;
-      font-size: 18px;
-      font-weight: 700;
-      font-variant-numeric: tabular-nums;
-      letter-spacing: 0.04em;
-      color: var(--theme);
-    }
-    #outline .text { font-size: 28px; font-weight: 500; line-height: 1.35; color: var(--ink); letter-spacing: -0.01em; }
-    #outline .sub { margin-top: 4px; font-size: 20px; color: var(--muted); }
+    #outline .old:not(.is-shown) { transition: opacity 0.35s var(--ease) 1s; }
+    #outline .old:not(.is-shown)::after { transform: scaleX(1); transition: transform 0.55s var(--ease); }
+    #outline .new.is-shown { transition-delay: 1.25s; }
   `,
 });
 </script>
