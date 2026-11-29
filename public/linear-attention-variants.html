@@ -282,7 +282,7 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
     <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
   </head>
   <body>
-    <div class="deck" data-deck data-view="present">
+    <div class="deck" data-deck data-view="present" data-default-view="scroll">
       <div class="deck-track" data-deck-track></div>
 
       <!-- scroll view only: current page / total + back to presenting -->
@@ -300,8 +300,10 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
  * index.html then calls Deck.mount(). Works from file:// — no server, no build.
  *
  * Two views over the same DOM:
- *   present (default) — one slide at a time; steps animate.
- *   scroll            — every page at its final state, stacked top to bottom.
+ *   present — one slide at a time; steps animate.
+ *   scroll  — every page at its final state, stacked top to bottom.
+ * The page opens in present view unless the [data-deck] element has data-default-view="scroll";
+ * ?view=present or ?view=scroll in the URL overrides it.
  */
 (() => {
   const DESIGN_WIDTH = 1280;
@@ -397,6 +399,7 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
     const last = slides.length - 1;
     const viewButton = root.querySelector('[data-deck-action="view"]');
     const counter = root.querySelector('[data-deck-counter]');
+    const defaultView = root.dataset.defaultView === 'scroll' ? 'scroll' : 'present';
 
     let view = 'present';
     let index = 0;
@@ -447,8 +450,8 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
 
     function updateUrl() {
       const url = new URL(location.href);
-      if (view === 'scroll') url.searchParams.set('view', 'scroll');
-      else url.searchParams.delete('view');
+      if (view === defaultView) url.searchParams.delete('view');
+      else url.searchParams.set('view', view);
       url.hash = String(index + 1);
       try {
         history.replaceState(null, '', url);
@@ -591,7 +594,8 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
     // --- boot ---------------------------------------------------------------
     const params = new URLSearchParams(location.search);
     root.setAttribute('data-settling', ''); // no fade on first paint
-    setView(params.get('view') === 'scroll' ? 'scroll' : 'present', (Number(location.hash.slice(1)) || 1) - 1);
+    const asked = params.get('view');
+    setView(asked === 'scroll' || asked === 'present' ? asked : defaultView, (Number(location.hash.slice(1)) || 1) - 1);
     root.setAttribute('data-ready', '');
     requestAnimationFrame(() => requestAnimationFrame(() => root.removeAttribute('data-settling')));
   }
