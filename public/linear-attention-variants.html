@@ -2742,6 +2742,7 @@ Deck.slide({
 //        3 = promoting the recurrence to chunks; 4 = another perspective (full attention vs sequential);
 //        5 = the sweet spot.
 // Chunk size is lower-case c on the slides. pages.md has "cans" in the aside, set here as "Scans".
+// The first line, "per-chunk" and "a chunk of c tokens" follow later wording from the author than pages.md.
 // Colours: none beyond the theme names; the aside is grey.
 (() => {
   const tex = (body) => `\\(${body}\\)`;
@@ -2752,7 +2753,7 @@ Deck.slide({
     html: `
       <h2>Practical parallelism: chunking</h2>
 
-      <p>Deep-waters GPU perf is not my expertise, but some motivations:</p>
+      <p>Deep-waters GPU perf is not my expertise, but some motivations</p>
 
       <div class="motives">
         <p data-step="1"><span class="theme">sequential</span>: single-token ops (updates, reads) are sad and memory-bound.</p>
@@ -2762,13 +2763,13 @@ Deck.slide({
             <li>Scans can also be not memory-locality friendly</li>
           </ul>
         </div>
-        <p data-step="3">What if we can “promote” the per-token recurrence to a per-size-${tex('c')}-chunk recurrence?</p>
+        <p data-step="3">What if we can “promote” the per-token recurrence to a per-chunk recurrence?</p>
       </div>
 
       <div class="perspective" data-step="4">
         <p>Another perspective: full attention is ${tex('O(T^2)')} work but fully parallelizable. Sequential is ${tex('O(T)')} but not parallelizable. Can we find a sweet spot?</p>
         <ul data-step="5">
-          <li>within a chunk, pay ${tex(String.raw`T^2 \mapsto c^2`)} cost, but parallelizable</li>
+          <li>within a chunk of ${tex('c')} tokens, pay ${tex(String.raw`T^2 \mapsto c^2`)} cost, but parallelizable</li>
           <li>only instantiate the full state at chunk boundaries</li>
           <li>sequentially iterate over (or scan) chunks</li>
         </ul>
