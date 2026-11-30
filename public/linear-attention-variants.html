@@ -3231,7 +3231,8 @@ Deck.slide({
 // Colours, each linking a term to what it equals: the previous state's readout theme, the within-chunk
 // readout olive, the within-chunk state update burnt orange. Each product keeps its colour in its cost
 // bracket and in the totals below: work per chunk is split by product to show it (pages.md writes
-// 2cd^2 + 2c^2d); in the memory the saved chunk states take the state's orange. No symbol colours.
+// 2cd^2 + 2c^2d); there the readout's cd^2 shares the olive of the c^2 d. In the memory the saved chunk
+// states take the state's orange. No symbol colours.
 (() => {
   const MOVE = 4;                      // the sum travels inside
   const LAST = 6;                      // the last form of the term: V K^T
@@ -3309,7 +3310,7 @@ Deck.slide({
 
       <div class="costs">
         <p data-step="${DONE + 1}">A ${tex('(mn)(np)')} matmul costs ${tex('mnp')}.</p>
-        <p data-step="${DONE + 3}">Work per chunk is ${tex(`O(${prev('cd^2')} + ${delta('2c^2d')} + ${pass('cd^2')})`)}, total ${tex('T/c')} chunks ${tex(String.raw`\implies`)} time ${tex(`O(Td^2 + ${delta('Tcd')})`)}.</p>
+        <p data-step="${DONE + 3}">Work per chunk is ${tex(`O(${delta('cd^2')} + ${delta('2c^2d')} + ${pass('cd^2')})`)}, total ${tex('T/c')} chunks ${tex(String.raw`\implies`)} time ${tex(`O(Td^2 + ${delta('Tcd')})`)}.</p>
         <p data-step="${DONE + 4}">If we only save the chunk-states for backward, memory is ${tex(String.raw`O\left(Td + ${pass(String.raw`\dfrac{T}{c} d^2`)}\right)`)}.</p>
       </div>
 
