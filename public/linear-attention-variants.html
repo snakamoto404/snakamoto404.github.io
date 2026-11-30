@@ -150,11 +150,8 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
 .deck-controls:hover,
 .deck-controls:focus-within { opacity: 1; }
 
-.deck-mark { padding: 0 6px 0 10px; font-variant-numeric: tabular-nums; color: var(--muted); }
-
 .deck[data-view='present'] .deck-controls,
 .deck[data-view='scroll'] .slide-nav [data-nav='view'],
-.deck[data-view='scroll'] .slide-nav .deck-mark,
 .deck[data-view='scroll'] .slide:not([data-has-steps]) .slide-nav { display: none; }
 
 .deck-counter { padding: 0 4px 0 10px; font-variant-numeric: tabular-nums; color: var(--muted); }
@@ -315,8 +312,8 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
  *   scroll  — every page at its final state, stacked top to bottom.
  * The page opens in present view unless the [data-deck] element has data-default-view="scroll";
  * ?view=present or ?view=scroll in the URL overrides it.
- * In present view a page's animation state is named page.step ("22" at first, "22.3" after three
- * clicks), beside the arrows and in the URL hash, so #22.3 opens (and a reload returns to) that state.
+ * In present view the URL hash names a page's animation state page.step ("#22" at first, "#22.3" after
+ * three clicks), so #22.3 opens (and a reload returns to) that state. Nothing on screen shows it.
  */
 (() => {
   const DESIGN_WIDTH = 1280;
@@ -325,9 +322,8 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
   const defs = [];
 
   const ICON_PAGES = '<svg class="deck-icon-pages" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="1.5" width="9" height="5.5" rx="0.8" /><rect x="3.5" y="9" width="9" height="5.5" rx="0.8" /></svg>';
-  // Per-page controls: where we are (page.step) and view toggle (present view only) + prev / next step.
+  // Per-page controls: view toggle (present view only) + prev / next step.
   const PAGE_NAV = `
-    <span class="deck-mark" data-mark></span>
     <button type="button" class="deck-btn" data-nav="view" aria-label="Show all pages" title="All pages (v)">${ICON_PAGES}</button>
     <button type="button" class="deck-btn" data-nav="prev" aria-label="Previous"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" /></svg></button>
     <button type="button" class="deck-btn" data-nav="next" aria-label="Next"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" /></svg></button>`;
@@ -395,7 +391,7 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
     const steps = countSteps(section, def.steps);
     section.toggleAttribute('data-has-steps', steps > 0);
     const navButtons = { prev: nav.querySelector('[data-nav="prev"]'), next: nav.querySelector('[data-nav="next"]') };
-    return { def, el: section, frame, canvas, navButtons, label: nav.querySelector('[data-mark]'), listeners: [], steps, state: null };
+    return { def, el: section, frame, canvas, navButtons, listeners: [], steps, state: null };
   }
 
   function mount(root = document.querySelector('[data-deck]')) {
@@ -464,10 +460,8 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
 
     function updateChrome() {
       if (counter) counter.textContent = `${index + 1} / ${slides.length}`;
-      if (view === 'present') {
-        updateNav(index);
-        slides[index].label.textContent = mark(index + 1, step);
-      } else slides.forEach((_, i) => updateNav(i));
+      if (view === 'present') updateNav(index);
+      else slides.forEach((_, i) => updateNav(i));
     }
 
     function updateUrl() {
