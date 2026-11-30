@@ -919,8 +919,9 @@ Deck.slide({
 });
 </script>
     <script>
-// pages.md § 2 (untitled outline)
-// Steps: 0 = the variants listed by name; 1 = the names are crossed out, then replaced in place.
+// pages.md § 2 (untitled outline): static, no steps.
+// pages.md crosses the variant names out and replaces them; the author later dropped that animation, so
+// both lines are ordinary bullets.
 Deck.slide({
   id: 'outline',
   title: 'Outline',
@@ -928,40 +929,15 @@ Deck.slide({
     <p class="theme">Semantics</p>
     <ul>
       <li>from attention to linear attention</li>
-      <li>
-        <span class="swap">
-          <span class="old" data-step-out="1">GLA, GDN, KDA, TTT, MoM, Triadic</span>
-          <span class="new" data-step="1" data-anim="fade">contextualizing linear attn variants</span>
-        </span>
-      </li>
+      <li>GLA, GDN, KDA, TTT, MoM, Triadic</li>
+      <li>contextualizing linear attn variants</li>
     </ul>
-    <p class="engineering"><span class="theme">Engineering</span>: scanning and chunking.</p>
+    <p><span class="theme">Engineering</span>: scanning and chunking.</p>
   `,
   css: `
     #outline .slide-canvas { justify-content: center; font-size: 32px; color: var(--ink); }
     #outline p { margin: 0; }
     #outline ul { margin: 18px 0 48px; }
-
-    /* both phrases share one cell, so nothing shifts when one replaces the other */
-    #outline .swap { display: inline-grid; justify-items: start; }
-    #outline .swap > span { grid-area: 1 / 1; }
-
-    /* cross out, hold, fade out, then the replacement fades in */
-    #outline .old { position: relative; }
-    #outline .old::after {
-      content: "";
-      position: absolute;
-      left: -2px;
-      right: -2px;
-      top: 53%;
-      height: 2.5px;
-      background: currentColor;
-      transform: scaleX(0);
-      transform-origin: left;
-    }
-    #outline .old:not(.is-shown) { transition: opacity 0.35s var(--ease) 1s; }
-    #outline .old:not(.is-shown)::after { transform: scaleX(1); transition: transform 0.55s var(--ease); }
-    #outline .new.is-shown { transition-delay: 1.25s; }
   `,
 });
 </script>
