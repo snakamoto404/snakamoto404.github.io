@@ -270,6 +270,8 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
     scanA: '#24508f', // scans: the A element of F_t = (A_t, B_t): navy
     scanB: '#c2610c', // scans: the B element: burnt orange
     maroon: '#800000', // a cost to watch (the scan's memory)
+    construct: '#667a1e', // chunking: the constructions of O_prev and O_Delta: olive (those pages colour no symbols)
+    passOn: '#c2610c', // chunking: the within-chunk state update S_Delta = V K^T: burnt orange
   };
   const tex = (window.MathJax.tex ||= {});
   tex.macros ||= {};
@@ -2727,6 +2729,641 @@ Deck.slide({
     `,
     setup({ el, onStep }) {
       onStep(({ step }) => el.toggleAttribute('data-composed', step >= RULE));
+    },
+  });
+})();
+</script>
+    <script>
+// pages.md § Practical parallelism: chunking
+// Steps: 0 = the disclaimer; 1 = sequential; 2 = token-level scan, with its small grey aside;
+//        3 = promoting the recurrence to chunks; 4 = another perspective (full attention vs sequential);
+//        5 = the sweet spot.
+// Chunk size is lower-case c on the slides. pages.md has "cans" in the aside, set here as "Scans".
+// Colours: none beyond the theme names; the aside is grey.
+(() => {
+  const tex = (body) => `\\(${body}\\)`;
+
+  Deck.slide({
+    id: 'chunking',
+    title: 'Practical parallelism: chunking',
+    html: `
+      <h2>Practical parallelism: chunking</h2>
+
+      <p>Deep-waters GPU perf is not my expertise, but some motivations:</p>
+
+      <div class="motives">
+        <p data-step="1"><span class="theme">sequential</span>: single-token ops (updates, reads) are sad and memory-bound.</p>
+        <div data-step="2">
+          <p><span class="theme">token-level scan</span>: we don't need to materialize ${tex('d^2')} states, just need ${tex('d')}-sized readouts.</p>
+          <ul class="aside">
+            <li>Scans can also be not memory-locality friendly</li>
+          </ul>
+        </div>
+        <p data-step="3">What if we can “promote” the per-token recurrence to a per-size-${tex('c')}-chunk recurrence?</p>
+      </div>
+
+      <div class="perspective" data-step="4">
+        <p>Another perspective: full attention is ${tex('O(T^2)')} work but fully parallelizable. Sequential is ${tex('O(T)')} but not parallelizable. Can we find a sweet spot?</p>
+        <ul data-step="5">
+          <li>within a chunk, pay ${tex(String.raw`T^2 \mapsto c^2`)} cost, but parallelizable</li>
+          <li>only instantiate the full state at chunk boundaries</li>
+          <li>sequentially iterate over (or scan) chunks</li>
+        </ul>
+      </div>
+    `,
+    css: `
+      #chunking .slide-canvas { padding-top: 64px; padding-bottom: 48px; }
+      #chunking h2 { margin-bottom: 28px; }
+      #chunking p { margin: 0; font-size: 25px; color: var(--ink); }
+      #chunking .motives { margin-top: 18px; }
+      #chunking .motives > * + * { margin-top: 16px; }
+      #chunking .aside { margin-top: 4px; padding-left: 28px; font-size: 19px; color: var(--muted); }
+      #chunking .aside li { margin: 0; }
+      #chunking .aside li::before { width: 6px; height: 6px; background: var(--muted); }
+      #chunking .perspective { margin-top: 52px; }
+      #chunking .perspective ul { margin-top: 14px; font-size: 25px; color: var(--ink); }
+      #chunking .perspective li { margin-bottom: 8px; }
+    `,
+  });
+})();
+</script>
+    <script>
+// pages.md § Chunking linear attention: one chunk, tokens 1..c, incoming state S_prev; then the whole
+// sequence, chunk by chunk. The matrix form is on the next page (200-chunk-matrices.js).
+// Indices: t = current (query) position, s = past (key) position.
+// Steps: 0 = the chunk and its incoming state; 1 = the sequence appears at the foot; 2-4 = one chunk
+//        per click. Then the formulas, on one line: 5 = S_t within the chunk; 6 = a brace names the sum
+//        S_Delta; 7 = to its right, |o_t> = S_t |q_t>; 8 = that right-hand side is replaced by S_prev and
+//        S_Delta; 9 = braces name its two terms |o_prev> and |o_Delta>; 10 = "two things" and the
+//        readouts; 11 = the pass-on state, while the "two things" sentence folds away and the diagram
+//        and the bullets shift so that the formulas, bullets and diagram are evenly spaced.
+// The text writes the incoming state S_prev; the diagram, which has concrete chunks, keeps S_0, S_c, ...
+// Diagram (3 chunks of size c): x = sequence, inputs at the bottom, outputs at the top. One lane carries
+// the state to the right and only its values between chunks are drawn. Within a chunk every token reads
+// the incoming state and adds to the next one at once (parallel arrows, dotted where they meet the
+// lane); chunks follow one another. A click draws the lane, then the arrows, then the pass-on state.
+// Colours: none on the chunking pages until the user says otherwise; everything is ink.
+(() => {
+  const SEQUENCE = 1;                  // the diagram appears, then one click per chunk
+  const FORMULA = 5;                   // the first formula, after the three chunks
+  const FOLD = FORMULA + 6;           // the last click
+  const tex = (body) => `\\(${body}\\)`;
+
+  const q = (i) => String.raw`|q_{${i}}\rangle`;
+  const outer = String.raw`|v_s\rangle\langle k_s|`;
+  const sum = (to) => String.raw`\sum_{s=1}^{${to}}`;
+  const PREV = String.raw`S_{\text{prev}}`;
+  const DELTA = String.raw`S_\Delta`;
+  const math = (body) => tex(`\\displaystyle ${body}`);
+  // the readout's two terms, plain or each named by a brace ({...} keeps the spacing of both the same)
+  const terms = (named) => [[PREV, String.raw`|o_{\text{prev}}\rangle`], [DELTA, String.raw`|o_\Delta\rangle`]]
+    .map(([S, name]) => [String.raw`\vphantom{${PREV}}${S}${q('t')}`, name])   // equal depth: level braces
+    .map(([term, name]) => (named ? String.raw`{\underbrace{${term}}_{${name}}}` : `{${term}}`))
+    .join(' + ');
+
+  // ---- diagram geometry (design px) ----
+  const W = 1088;
+  const H = 204;
+  const Y = { o: 14, lane: 102, x: 190 };        // row centres
+  const CELL = 12;
+  const GAP = 3;
+  const GRID = 3 * (CELL + GAP) - GAP;
+  const REACH = GRID / 2 + 4;                     // half-width a state takes up on the lane
+  const FIRST = 30;                               // centre of S_0
+  const PITCH = 330;                              // from one state to the next
+  const COLS = [63, 131, 199, 267];               // token columns, from the incoming state
+  const DOTS = 2;                                 // the column that stands for the tokens in between
+  const CHUNKS = [
+    { tokens: ['1', '2', '', 'c'], end: 'c' },
+    { tokens: ['c+1', 'c+2', '', '2c'], end: '2c' },
+    { tokens: ['2c+1', '2c+2', '', '3c'], end: '3c' },
+  ];
+
+  const path = (points, cls, attrs = '') => `<path class="${cls}" ${attrs} d="M${points.map((p) => p.join(' ')).join('L')}" />`;
+  const head = ([x, y], up) => path(up ? [[x - 4.5, y + 5.5], [x, y], [x + 4.5, y + 5.5]] : [[x - 5.5, y - 4.5], [x, y], [x - 5.5, y + 4.5]], 'head');
+  const state = (x, seed) => Array.from({ length: 9 }, (_, i) => {
+    const a = 0.18 + 0.55 * Math.abs(Math.sin(i * 2.3 + seed * 1.7 + 1));
+    return `<rect class="cell" x="${x - GRID / 2 + (i % 3) * (CELL + GAP)}" y="${Y.lane - GRID / 2 + Math.floor(i / 3) * (CELL + GAP)}" width="${CELL}" height="${CELL}" rx="3" style="--a:${a.toFixed(2)}" />`;
+  }).join('');
+
+  const fade = (step) => `data-step="${step}" data-anim="fade"`;
+  const svg = [`<g ${fade(SEQUENCE)}>${state(FIRST, 0)}</g>`];
+  const labels = [];
+  const label = (step, x, y, body, cls) =>
+    labels.push(`<div class="lbl ${cls}" ${fade(step)} style="left:${x}px; top:${y}px">${tex(body)}</div>`);
+
+  label(SEQUENCE, FIRST, Y.lane + 38, 'S_0', 'sequence');
+  CHUNKS.forEach(({ tokens, end }, i) => {
+    const step = SEQUENCE + 1 + i;
+    const from = FIRST + i * PITCH;
+    const to = from + PITCH;
+    const last = i === CHUNKS.length - 1;
+    const columns = [];
+    COLS.forEach((offset, c) => {
+      const x = from + offset;
+      if (c === DOTS) {
+        label(SEQUENCE, x, Y.x, String.raw`\cdots`, 'sequence');
+        label(step, x, Y.o, String.raw`\cdots`, 'out');
+        return;
+      }
+      columns.push(path([[x, Y.x - 18], [x, Y.o + 18]], 'col', 'pathLength="1"')
+        + head([x, Y.o + 18], true)
+        + `<circle class="dot" cx="${x}" cy="${Y.lane}" r="4" />`);
+      label(SEQUENCE, x, Y.x, `x_{${tokens[c]}}`, 'sequence');
+      label(step, x, Y.o, `o_{${tokens[c]}}`, 'out');
+    });
+    svg.push(`<g class="chunk" ${fade(step)}>`
+      + path([[from + REACH, Y.lane], [to - REACH - 1, Y.lane]], 'lane', 'pathLength="1"')
+      + head([to - REACH - 1, Y.lane], false)
+      + columns.join('')
+      + `<g class="next">${state(to, 2 * i + 3)}</g>`
+      + (last ? [0, 1, 2].map((n) => `<circle class="dot next" cx="${to + REACH + 8 + n * 8}" cy="${Y.lane}" r="1.8" />`).join('') : '')
+      + '</g>');
+    label(step, to, Y.lane + 38, `S_{${end}}`, 'pass');
+  });
+
+  Deck.slide({
+    id: 'chunking-linear-attention',
+    title: 'Chunking linear attention',
+    html: `
+      <h2>Chunking linear attention</h2>
+
+      <p>W.l.o.g. consider chunk containing ${tex(String.raw`1, \dots, c`)} with incoming state ${tex(PREV)}</p>
+
+      <div class="states">
+        <div class="swap named">
+          <span class="cover" data-step="${FORMULA}" data-step-out="${FORMULA + 1}" data-anim="fade">${math(`S_t = ${PREV} + ${sum('t')} ${outer}`)}</span>
+          <span data-step="${FORMULA + 1}" data-anim="fade">${math(String.raw`S_t = ${PREV} + \underbrace{${sum('t')} ${outer}}_{${DELTA}}`)}</span>
+        </div>
+        <div class="readout" data-step="${FORMULA + 2}">
+          <span>${math(String.raw`|o_t\rangle =`)}</span>
+          <div class="swap rhs">
+            <span class="old" data-step-out="${FORMULA + 3}" data-anim="fade">${math(`S_t${q('t')}`)}</span>
+            <span class="new cover" data-step="${FORMULA + 3}" data-step-out="${FORMULA + 4}" data-anim="fade">${math(terms(false))}</span>
+            <span data-step="${FORMULA + 4}" data-anim="fade">${math(terms(true))}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="lead">
+        <div><p data-step="${FORMULA + 5}">We need to compute two things.</p></div>
+      </div>
+
+      <ul>
+        <li data-step="${FORMULA + 5}"><span class="theme">readouts</span> ${tex(String.raw`|o_1\rangle, \dots, |o_c\rangle`)} via above</li>
+        <li data-step="${FOLD}"><span class="theme">pass-on state for the next chunk</span> ${tex(`S_c = ${PREV} + ${DELTA}`)}</li>
+      </ul>
+
+      <div class="viz" style="width:${W}px; height:${H}px"
+           aria-label="The sequence is processed in chunks of size c, one after another. Within a chunk, all tokens read the incoming state in parallel to give their outputs, and together they produce the state passed on to the next chunk">
+        <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${svg.join('')}</svg>
+        ${labels.join('')}
+      </div>
+    `,
+    css: `
+      #chunking-linear-attention .slide-canvas { padding-top: 56px; padding-bottom: 32px; }
+      #chunking-linear-attention h2 { margin-bottom: 20px; }
+      #chunking-linear-attention p { margin: 0; font-size: 25px; color: var(--ink); }
+
+      #chunking-linear-attention .states { display: flex; justify-content: center; align-items: baseline; gap: 84px;
+        margin-top: 14px; font-size: 27px; color: var(--ink); white-space: nowrap; }
+      #chunking-linear-attention .swap { display: grid; justify-items: start; align-items: baseline; }
+      #chunking-linear-attention .swap > span { grid-area: 1 / 1; }
+      #chunking-linear-attention .readout { display: flex; align-items: baseline; gap: 7px; }
+      /* braces: the braced copy fades in over the plain one, which leaves only once it is covered */
+      #chunking-linear-attention .cover:not(.is-shown) { transition: opacity 0.1s linear 0.45s; }
+      /* the right-hand side: the old one leaves, then the new one arrives */
+      #chunking-linear-attention .rhs > .old { transition: opacity 0.25s var(--ease); }
+      #chunking-linear-attention .rhs > .new.is-shown { transition-delay: 0.25s; }
+
+      /* the "two things" sentence: its height (gap included) closes to 0, so the rest moves up */
+      #chunking-linear-attention .lead { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.6s var(--ease), opacity 0.3s var(--ease); }
+      #chunking-linear-attention [data-folded] .lead { grid-template-rows: 0fr; opacity: 0; }
+      #chunking-linear-attention .lead > div { min-height: 0; overflow: hidden; }
+      #chunking-linear-attention .lead p { padding-top: 14px; }
+
+      #chunking-linear-attention ul { margin-top: 14px; font-size: 25px; color: var(--ink); transition: translate 0.6s var(--ease); }
+      #chunking-linear-attention [data-folded] ul { translate: 0 16px; }   /* evens out the three gaps */
+      #chunking-linear-attention ul li { margin-bottom: 4px; }
+
+      #chunking-linear-attention .viz { position: relative; flex: none; margin-top: auto; transition: translate 0.6s var(--ease); }
+      #chunking-linear-attention [data-folded] .viz { translate: 0 -12px; }
+      #chunking-linear-attention .viz > svg { display: block; overflow: visible; }
+      #chunking-linear-attention .cell { fill: rgb(var(--rgb-x) / var(--a)); }
+      #chunking-linear-attention :is(.lane, .col, .head) { fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+      #chunking-linear-attention :is(.lane, .lane + .head) { stroke: rgb(var(--rgb-x)); }
+      #chunking-linear-attention :is(.col, .col + .head) { stroke: var(--muted); }
+      #chunking-linear-attention .dot { fill: rgb(var(--rgb-x)); }
+      #chunking-linear-attention .lbl { position: absolute; transform: translate(-50%, -50%); font-size: 21px; line-height: 1; color: var(--ink); white-space: nowrap; }
+      #chunking-linear-attention .lbl mjx-container { margin: 0; }
+
+      /* one chunk: the incoming state runs across it, its tokens fire together, then the state is passed on */
+      #chunking-linear-attention .chunk { transition: opacity 0.2s var(--ease); }
+      #chunking-linear-attention :is(.lane, .col) { stroke-dasharray: 1 1; }
+      #chunking-linear-attention .lane { transition: stroke-dashoffset 0.5s var(--ease); }
+      #chunking-linear-attention .col { transition: stroke-dashoffset 0.45s var(--ease) 0.4s; }
+      #chunking-linear-attention .chunk :is(.head, .dot:not(.next)) { transition: opacity 0.25s var(--ease) 0.7s; }
+      #chunking-linear-attention .chunk .next { transition: opacity 0.4s var(--ease) 0.95s; }
+      #chunking-linear-attention .chunk:not(.is-shown) :is(.lane, .col) { stroke-dashoffset: 1; transition: none; }
+      #chunking-linear-attention .chunk:not(.is-shown) :is(.head, .dot, .next) { opacity: 0; transition: none; }
+      #chunking-linear-attention .lbl.out.is-shown { transition-delay: 0.75s; }
+      #chunking-linear-attention .lbl.pass.is-shown { transition-delay: 0.95s; }
+    `,
+    setup({ el, onStep }) {
+      onStep(({ step }) => el.toggleAttribute('data-folded', step >= FOLD));
+    },
+  });
+})();
+</script>
+    <script>
+// pages.md § [untitled, after Chunking linear attention] (no on-slide title): the chunk in matrix form.
+// Indices: t = current (query) position, s = past (key) position.
+// Steps: 0 = vectors become matrices (with the footnote); 1 = the O_prev we need; 2 = the construction
+//        that gives it. Why, on one line: 3 = the definition of |o_prev,t>; 4 = substituting |q_t>,
+//        it equals S_prev Q |t>; 5 = which is O_prev |t>. The within-chunk contribution is on the next
+//        page (210-chunk-delta.js).
+// pages.md expands Q as a sum; the author later dropped that step, since the opening sentence already
+// gives Q |t> = |q_t>.
+// The opening sentence and "we need" follow later wording from the author than pages.md.
+// Colours: two pairs, each a statement and where the derivation shows it; everything else is ink.
+//        theme, no bold: the condition ("such that ...") and the definition, |o_prev,t> = S_prev |q_t>;
+//        olive: the construction O_prev = S_prev Q and S_prev Q |t> = O_prev |t>.
+// No symbol colours on the chunking pages until the user says otherwise.
+(() => {
+  const tex = (body) => `\\(${body}\\)`;
+  const display = (body) => `\\[${body}\\]`;
+
+  const q = (i) => String.raw`|q_{${i}}\rangle`;
+  const PREV = String.raw`S_{\text{prev}}`;
+  const O_PREV = String.raw`O_{\text{prev}}`;
+  const o = String.raw`|o_{\text{prev},t}\rangle`;
+  const promoted = (matrix, vector) => String.raw`${matrix} = \sum_t |${vector}_t\rangle\langle t|`;
+  const built = (body) => String.raw`\class{as-built}{${body}}`;     // from the construction
+  const wanted = (body) => String.raw`\class{as-wanted}{${body}}`;   // from the condition
+
+  Deck.slide({
+    id: 'chunk-matrices',
+    title: 'Chunking linear attention: matrices',
+    html: `
+      <p>Promote vectors into matrices<sup>*</sup> by stacking token ${tex('t')} by column so e.g. ${tex(String.raw`Q|t\rangle = ${q('t')}`)}</p>
+
+      <div class="promoted">${display([promoted('Q', 'q'), promoted('K', 'k'), promoted('V', 'v')].join(String.raw`, \quad `))}</div>
+
+      <p class="need" data-step="1">Under the same promotion, we need ${tex(O_PREV)} <span class="condition">such that ${tex(String.raw`${o} = ${O_PREV} |t\rangle`)}</span>.</p>
+
+      <p class="construction" data-step="2">The right construction is ${tex(built(`${O_PREV} = ${PREV} Q`))}, because:</p>
+
+      <div class="because">
+        <div class="noted" data-step="3" data-anim="fade">
+          ${tex(String.raw`\underbrace{${wanted(`${o} = ${PREV} ${q('t')}`)}}`)}
+          <span class="note">definition of ${tex(o)},<br>readout contribution from prev state</span>
+        </div>
+        <span data-step="4" data-anim="fade">${tex('=')}</span>
+        <div class="noted" data-step="4" data-anim="fade">
+          ${tex(String.raw`\underbrace{${built(String.raw`${PREV} Q|t\rangle`)}}`)}
+          <span class="note">substituting ${tex(q('t'))}</span>
+        </div>
+        <span data-step="5" data-anim="fade">${tex(built(String.raw`= ${O_PREV} |t\rangle`))}</span>
+      </div>
+
+      <p class="footnote"><sup>*</sup>${tex(String.raw`|t\rangle`)} is the ${tex(String.raw`t^{\text{th}}`)} basis vector</p>
+    `,
+    css: `
+      #chunk-matrices p { margin: 0; font-size: 27px; color: var(--ink); }
+      #chunk-matrices mjx-container[display="true"] { margin: 0 !important; }
+      #chunk-matrices .promoted { margin-top: 32px; font-size: 30px; color: var(--ink); }
+      #chunk-matrices p.need { margin-top: 60px; }
+      #chunk-matrices .condition, #chunk-matrices .as-wanted { color: var(--theme); fill: var(--theme); stroke: var(--theme); }
+      #chunk-matrices .as-built { color: var(--c-construct); fill: var(--c-construct); stroke: var(--c-construct); }
+      #chunk-matrices p.construction { margin-top: 24px; }
+      #chunk-matrices .because { display: flex; justify-content: center; align-items: baseline; gap: 8px;
+        margin-top: 32px; font-size: 30px; color: var(--ink); white-space: nowrap; }
+      #chunk-matrices .noted { position: relative; }   /* a bracketed formula; its note takes no width */
+      #chunk-matrices .note { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 6px;
+        font-size: 20px; line-height: 1.45; text-align: center; color: var(--muted); }
+      #chunk-matrices p.footnote { position: absolute; left: 96px; bottom: 26px; font-size: 15px; color: var(--muted); }
+    `,
+  });
+})();
+</script>
+    <script>
+// pages.md § [untitled, third chunking page] (no on-slide title): the within-chunk contribution.
+// Indices: t = current (query) position (column), s = past (key) position (row).
+// Steps: 0 = the contribution of one token, through S_Delta to the sum, all at once; 1 = "O_Delta |t> :="
+//        appears on its left; 2 = the "insert identity" trick, applied to O_Delta; 3 = its right-hand
+//        side is replaced by the sum over s <= t.
+//        4 = collapse: the trick sentence leaves and the two equations become one line, |o_Delta,t> and
+//        O_Delta side by side, under the opening sentence.
+//        5 = the masked K^T Q gives <k_s|q_t>, with a picture of triu(A) at the upper right. 6 = "front-multiply the missing V", then one chain built
+//        from both ends, as on the previous page: 7 = its right end, down to |o_Delta,t>; 8 = its left
+//        end, V expanded; 9 = the equality that joins them; 10 = O_Delta |t> = in front, and that first
+//        equality, O_Delta |t> = V triu(K^T Q) |t>, takes its own colour.
+// The mask is triu (row s <= column t). pages.md says tril once and leaves the mask out of the cases;
+// both are written here as triu.
+// Colours: <k_s|q_t>, triu(K^T Q) (which builds it) and the kept triangle of the picture are in the
+// theme colour, without bold; the concluding equality is olive as a whole (its triu included), like the
+// construction on the previous page. No symbol colours on the chunking pages until the user says otherwise.
+(() => {
+  const FOLD = 4;
+  const tex = (body) => `\\(\\displaystyle ${body}\\)`;
+  const dyed = (body) => String.raw`\class{kq}{${body}}`;          // everything that stands for <k_s|q_t>
+  const outer = String.raw`|v_s\rangle` + dyed(String.raw`\langle k_s|q_t\rangle`);
+  const masked = dyed(String.raw`\mathrm{triu}(K^T Q)`);
+  const o = String.raw`|o_{\Delta,t}\rangle`;
+  const upTo = String.raw`\sum_{s \leq t}`;
+  const result = (body) => String.raw`\class{result}{${body}}`;     // the concluding equality
+  const fade = (step) => `data-step="${step}" data-anim="fade"`;
+
+  // ---- triu(A): rows s, columns t; the cells with s <= t are kept, the rest are zero ----
+  const N = 6;
+  const CELL = 18;
+  const GAP = 3;
+  const GRID = N * (CELL + GAP) - GAP;
+  const LEFT = 24;                     // room for the s label
+  const TOP = 26;                      // room for the t label
+  const PICK = { s: 1, t: 3 };         // the entry the two labels point at
+  const at = (i) => i * (CELL + GAP);
+  const cells = Array.from({ length: N * N }, (_, i) => {
+    const row = Math.floor(i / N);
+    const col = i % N;
+    const kind = row > col ? 'zero' : row === PICK.s && col === PICK.t ? 'kept pick' : 'kept';
+    return `<rect class="${kind}" x="${LEFT + at(col)}" y="${TOP + at(row)}" width="${CELL}" height="${CELL}" rx="4" />`;
+  }).join('');
+  const mark = (x, y, body) => `<div class="mark" style="left:${x}px; top:${y}px">\\(${body}\\)</div>`;
+  // one end of the chain: a bracketed formula with its note, which takes no width
+  const end = (step, body, note) => `
+    <div class="end" ${fade(step)}>
+      ${tex(String.raw`\underbrace{${body}}`)}
+      <span class="note">${note}</span>
+    </div>`;
+
+  Deck.slide({
+    id: 'chunk-delta',
+    title: 'Chunking linear attention: within a chunk',
+    html: `
+      <p>We still need readout contribution from within-chunk updates</p>
+
+      <div class="first fold">
+        <div>
+          <div class="line">
+            <span ${fade(1)}>${tex(String.raw`O_\Delta |t\rangle \mathrel{:=}`)}</span>
+            <span>${tex(String.raw`${o} = S_\Delta |q_t\rangle = \sum_{s=1}^{t} ${outer}`)}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="trick" data-step="2">
+        <div class="fold">
+          <div>
+            <p>Use a standard “insert identity” trick: let's try to write this in matmuls</p>
+          </div>
+        </div>
+        <div class="merge">
+          <div class="line alone" data-step-out="${FOLD}" data-anim="fade">
+            <span>${tex(String.raw`O_\Delta =`)}</span>
+            <div class="swap">
+              <span class="old" data-step-out="3" data-anim="fade">${tex(String.raw`\sum_t O_\Delta |t\rangle\langle t|`)}</span>
+              <span class="new" ${fade(3)}>${tex(String.raw`${upTo} ${outer}\langle t|`)}</span>
+            </div>
+          </div>
+          <div class="line both" ${fade(FOLD)}>
+            <span>${tex(String.raw`${o} = \sum_{s=1}^{t} ${outer}, \quad O_\Delta = ${upTo} ${outer}\langle t|`)}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="part" data-step="${FOLD + 1}">
+        <p>Let's construct the ${tex(dyed(String.raw`\langle k_s|q_t\rangle`))} term from ${tex(masked)}</p>
+        <div class="line">
+          <span>${tex(String.raw`\langle s|\,${masked}\,|t\rangle =
+            \begin{cases}
+              ${dyed(String.raw`\langle k_s|q_t\rangle`)}, & s \leq t \quad \class{aside}{\scriptstyle \leftarrow\ \text{row} \,\leq\, \text{col}} \\
+              0 & \text{otherwise}
+            \end{cases}`)}</span>
+        </div>
+      </div>
+
+      <div class="triu" ${fade(FOLD + 1)} style="width:${LEFT + GRID}px" aria-label="A square matrix with rows s and columns t: only the entries with s at most t are kept">
+        <svg width="${LEFT + GRID + 1}" height="${TOP + GRID + 1}">${cells}</svg>
+        ${mark(LEFT + at(PICK.t) + CELL / 2, TOP / 2 - 2, 't')}
+        ${mark(LEFT / 2 - 2, TOP + at(PICK.s) + CELL / 2, 's')}
+        <div class="caption">${tex(dyed(String.raw`\mathrm{triu}(A)`))}</div>
+      </div>
+
+      <div class="part" data-step="${FOLD + 2}">
+        <p>Front-multiply the missing ${tex('V')}</p>
+        <div class="line chain">
+          <span ${fade(FOLD + 6)}>${tex(result(String.raw`O_\Delta |t\rangle =`))}</span>
+          ${end(FOLD + 4, String.raw`\vphantom{\sum_{s \leq t}} ${result(String.raw`V\,${masked}|t\rangle`)} = \sum_{s} |v_s\rangle\langle s|\,${masked}|t\rangle`,
+            'expanding ' + tex('V'))}
+          <span ${fade(FOLD + 5)}>${tex('=')}</span>
+          ${end(FOLD + 3, String.raw`\sum_{s \leq t} ${outer} = ${o}`, 'definition of ' + tex(o))}
+        </div>
+      </div>
+    `,
+    css: `
+      #chunk-delta .slide-canvas { padding-top: 64px; padding-bottom: 40px; }
+      #chunk-delta p { margin: 0; font-size: 26px; color: var(--ink); }
+      #chunk-delta .line { display: flex; justify-content: center; align-items: baseline; gap: 8px;
+        margin-top: 18px; font-size: 28px; color: var(--ink); white-space: nowrap; }
+
+      /* what collapses (the first equation, the trick sentence): its height, gap included, closes to 0 */
+      #chunk-delta .fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.6s var(--ease), opacity 0.3s var(--ease); }
+      #chunk-delta [data-folded] .fold { grid-template-rows: 0fr; opacity: 0; }
+      #chunk-delta .fold > div { min-height: 0; overflow: hidden; }
+      #chunk-delta .first > div > .line { padding-bottom: 36px; }
+      #chunk-delta .trick p { padding-top: 8px; }
+      /* the second equation gives way to the line holding both */
+      #chunk-delta .merge { display: grid; align-items: start; }
+      #chunk-delta .merge > .line { grid-area: 1 / 1; }
+      #chunk-delta .merge > .alone { transition: opacity 0.25s var(--ease); }
+      #chunk-delta .merge > .both.is-shown { transition-delay: 0.3s; }
+
+      #chunk-delta .part { margin-top: 54px; }
+      #chunk-delta .part.is-shown { transition-delay: 0.2s; }
+      #chunk-delta .aside { color: var(--muted); fill: var(--muted); stroke: var(--muted); }
+      #chunk-delta .kq { color: var(--theme); fill: var(--theme); stroke: var(--theme); }
+      #chunk-delta .result, #chunk-delta .result .kq { transition: color 0.5s var(--ease), fill 0.5s var(--ease), stroke 0.5s var(--ease); }
+      #chunk-delta [data-concluded] .result,
+      #chunk-delta [data-concluded] .result .kq { color: var(--c-construct); fill: var(--c-construct); stroke: var(--c-construct); }
+
+      #chunk-delta .triu { position: absolute; top: 40px; right: 56px; }
+      #chunk-delta .triu svg { display: block; }
+      #chunk-delta .triu rect.kept { fill: var(--theme); fill-opacity: 0.32; stroke: none; }
+      #chunk-delta .triu rect.pick { fill-opacity: 1; }
+      #chunk-delta .triu rect.zero { fill: none; stroke: rgb(var(--rgb-x) / 0.18); }
+      #chunk-delta .mark { position: absolute; transform: translate(-50%, -50%); font-size: 22px; line-height: 1; color: var(--ink); }
+      #chunk-delta .mark mjx-container { margin: 0; }
+      #chunk-delta .caption { margin-top: 8px; padding-left: ${LEFT}px; text-align: center; font-size: 22px; color: var(--theme); }
+
+      /* the right-hand side: the old one leaves, then the new one arrives */
+      #chunk-delta .swap { display: grid; justify-items: start; align-items: baseline; }
+      #chunk-delta .swap > span { grid-area: 1 / 1; }
+      #chunk-delta .swap > .old { transition: opacity 0.25s var(--ease); }
+      #chunk-delta .swap > .new.is-shown { transition-delay: 0.25s; }
+
+      #chunk-delta .chain { font-size: 25px; gap: 7px; }
+      #chunk-delta .end { position: relative; }
+      #chunk-delta .note { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 4px;
+        font-size: 19px; line-height: 1.4; color: var(--muted); }
+    `,
+    setup({ el, onStep }) {
+      onStep(({ step }) => {
+        el.toggleAttribute('data-folded', step >= FOLD);
+        el.toggleAttribute('data-concluded', step >= FOLD + 6);
+      });
+    },
+  });
+})();
+</script>
+    <script>
+// pages.md § [untitled, fourth chunking page] (no on-slide title): the two chunk updates, promoted.
+// Indices: t = token (column of V and K); S_next = the state passed on.
+// Steps: 0 = the readouts O; 1 = S_next, its right side first written as the sum over tokens; 2 = each
+//        term through V |t> and K |t>; 3 = the transpose becomes <t| K^T; 4 = the sum moves inside
+//        (it travels); 5 = it is the identity; 6 = the identity goes away; 7 = the sum form in the middle
+//        closes up, leaving S_next = S_prev + S_Delta = S_prev + V K^T.
+//        Then the costs: 8 = what a matmul costs, with the shapes at the right; 9 = a bracket on each
+//        product gives its cost; 10 = work and time; 11 = memory.
+// pages.md writes triu(K^T Q) without the V in front, "Sigma_t S_prev", K_t |t> and S |t><t| K; they are
+// set here as V triu(K^T Q), a single S_prev, K |t> and V |t><t| K^T.
+// Layout: equations flush left with the text, the shapes beside them, the three cost lines below.
+// Colours, each linking a term to what it equals: the previous state's readout theme, the within-chunk
+// readout olive, the within-chunk state update burnt orange. Each product keeps its colour in its cost
+// bracket and in the totals below: work per chunk is split by product to show it (pages.md writes
+// 2cd^2 + 2c^2d); in the memory the saved chunk states take the state's orange. No symbol colours.
+(() => {
+  const MOVE = 4;                      // the sum travels inside
+  const LAST = 6;                      // the last form of the term: V K^T
+  const DONE = 7;                      // the middle equality closes up
+  const ANNOTATE = DONE + 2;           // the costs appear above the products
+  const tex = (body) => `\\(\\displaystyle ${body}\\)`;
+  const dyed = (cls) => (body) => String.raw`\class{${cls}}{${body}}`;
+  const prev = dyed('prev');
+  const delta = dyed('delta');
+  const pass = dyed('pass');
+  const PREV = String.raw`S_{\text{prev}}`;
+  const sum = pass(String.raw`\sum_t`);
+  const fade = (step) => `data-step="${step}" data-anim="fade"`;
+  // one form of the last term; only one is shown at a time, all in the same place
+  const form = (step, parts, cls = '', out = step < LAST ? step + 1 : 0) =>
+    `<span class="form ${cls}" ${fade(step)}${out ? ` data-step-out="${out}"` : ''}>${parts.join('')}</span>`;
+  // a product in its colour, plain or with its cost on a bracket above or below ({...} keeps the spacing
+  // of both the same)
+  const costed = (named, colour, body, cost, below = false) => {
+    const bracketed = below ? String.raw`\underbrace{${body}}_{${cost}}` : String.raw`\overbrace{${body}}^{${cost}}`;
+    return `{${colour(named ? bracketed : body)}}`;
+  };
+  // K^T Q is bracketed above and the product with V below: the two c^2 d share the c x c matrix between them
+  const readouts = (named) => {
+    const inner = costed(named, delta, 'K^T Q', 'c^2 d');
+    const outer = costed(named, delta, String.raw`V\,\mathrm{triu}(${inner})`, 'c^2 d', true);
+    return `= ${costed(named, prev, `${PREV} Q`, 'c d^2')} + ${outer}`;
+  };
+  const piece = (body, cls = '') => `<span class="${cls}">${tex(body)}</span>`;
+  const travelling = `<span class="sigma">${tex(sum)}</span>`;
+  // [matrix, rows, columns] for one chunk of size c, keys and values both d wide
+  const shapes = [
+    [PREV, 'd', 'd'],
+    ['Q', 'd', 'c'],
+    ['K', 'd', 'c'],
+    ['V', 'd', 'c'],
+    [String.raw`\mathrm{triu}(K^T Q)`, 'c', 'c'],
+  ];
+
+  Deck.slide({
+    id: 'chunk-updates',
+    title: 'Chunking linear attention: updates',
+    html: `
+      <p>We obtained the <span class="theme">promoted chunk updates</span></p>
+
+      <div class="updates">
+        <span class="lhs">${tex('O')}</span>
+        <span>${tex(`= ${prev(String.raw`O_{\text{prev}}`)} + ${delta(String.raw`O_\Delta`)}`)}</span>
+        <span class="forms">
+          <span class="form" data-step-out="${ANNOTATE}" data-anim="fade">${tex(readouts(false))}</span>
+          <span class="form" ${fade(ANNOTATE)}>${tex(readouts(true))}</span>
+        </span>
+
+        <span class="lhs" ${fade(1)}>${tex(String.raw`S_{\text{next}}`)}</span>
+        <span ${fade(1)}>${tex(`= ${PREV} + ${pass(String.raw`S_\Delta`)}`)}</span>
+        <span class="chain" ${fade(1)}>
+          ${piece('=')}
+          <span class="long">
+            ${piece(`${PREV} + ${pass(String.raw`\sum_t |v_t\rangle\langle k_t|`)}`)}
+            <span ${fade(2)}>${tex('=')}</span>
+          </span>
+          <span class="last" ${fade(2)}>
+            ${piece(`${PREV} + {}`)}
+            <span class="forms">
+              ${form(2, [travelling, piece(pass(String.raw`V|t\rangle (K|t\rangle)^T`))])}
+              ${form(3, [travelling, piece(pass(String.raw`V|t\rangle\langle t|K^T`))], 'outside')}
+              ${form(MOVE, [piece(pass(String.raw`V \Big(`)), travelling, piece(pass(String.raw`|t\rangle\langle t| \Big) K^T`))], 'inside')}
+              ${form(5, [piece(pass('V I K^T'))])}
+              ${form(LAST, [piece(costed(false, pass, 'V K^T', 'c d^2'))], '', ANNOTATE)}
+              ${form(ANNOTATE, [piece(costed(true, pass, 'V K^T', 'c d^2'))], '', 0)}
+            </span>
+          </span>
+        </span>
+      </div>
+
+      <div class="costs">
+        <p data-step="${DONE + 1}">A ${tex('(mn)(np)')} matmul costs ${tex('mnp')}.</p>
+        <p data-step="${DONE + 3}">Work per chunk is ${tex(`O(${prev('cd^2')} + ${delta('2c^2d')} + ${pass('cd^2')})`)}, total ${tex('T/c')} chunks ${tex(String.raw`\implies`)} time ${tex(`O(Td^2 + ${delta('Tcd')})`)}.</p>
+        <p data-step="${DONE + 4}">If we only save the chunk-states for backward, memory is ${tex(String.raw`O\left(Td + ${pass(String.raw`\dfrac{T}{c} d^2`)}\right)`)}.</p>
+      </div>
+
+      <table class="shapes" data-step="${DONE + 1}" data-anim="fade">
+        <tbody>${shapes.map(([name, a, b]) => `<tr><th>${tex(name)}</th><td>${tex(String.raw`${a} \times ${b}`)}</td></tr>`).join('')}</tbody>
+      </table>
+    `,
+    css: `
+      #chunk-updates .slide-canvas { padding-top: 56px; padding-bottom: 36px; }
+      #chunk-updates p { margin: 0; font-size: 27px; color: var(--ink); }
+      #chunk-updates .updates { display: grid; grid-template-columns: repeat(3, max-content); justify-content: start; align-items: baseline;
+        gap: 10px 8px; margin: 20px 0 0; font-size: 28px; color: var(--ink); white-space: nowrap; }
+      #chunk-updates .lhs { justify-self: end; }
+      #chunk-updates .chain, #chunk-updates .long, #chunk-updates .last, #chunk-updates .form { display: flex; align-items: baseline; gap: 8px; }
+      #chunk-updates .last { gap: 0; }   /* the "+ {}" before the forms carries its own space */
+      #chunk-updates .form { gap: 3px; }
+      #chunk-updates .forms { display: grid; justify-items: start; align-items: baseline; }
+      #chunk-updates .form { grid-area: 1 / 1; }
+      #chunk-updates .form[data-step-out]:not(.is-shown) { transition: opacity 0.2s var(--ease); }
+      #chunk-updates .form.is-shown { transition-delay: 0.15s; }
+      #chunk-updates .form.inside.is-shown { transition-delay: 0s; }
+      #chunk-updates .sigma { display: inline-block; }
+
+      /* last click: the sum form closes up, and what follows moves into its place */
+      #chunk-updates .long { max-width: 460px; overflow-x: clip; transition: max-width 0.6s var(--ease), margin 0.6s var(--ease), opacity 0.3s var(--ease); }
+      #chunk-updates [data-done] .long { max-width: 0; margin-right: -8px; opacity: 0; }
+
+      #chunk-updates .costs { margin-top: 48px; }
+      #chunk-updates .costs p { font-size: 24px; white-space: nowrap; }
+      #chunk-updates .costs p + p { margin-top: 28px; }
+      /* shapes, beside the equations and centred on them: plain columns, no rules */
+      #chunk-updates .shapes { position: absolute; top: 168px; right: 112px; border-collapse: collapse; font-size: 24px; color: var(--ink); white-space: nowrap; }
+      #chunk-updates .shapes :is(th, td) { padding: 1px 0; font-weight: 400; line-height: 1.5; }
+      #chunk-updates .shapes th { padding-right: 32px; text-align: right; }
+
+      #chunk-updates .prev { color: var(--theme); fill: var(--theme); stroke: var(--theme); }
+      #chunk-updates .delta { color: var(--c-construct); fill: var(--c-construct); stroke: var(--c-construct); }
+      #chunk-updates .pass { color: var(--c-passOn); fill: var(--c-passOn); stroke: var(--c-passOn); }
+    `,
+    setup({ el, onStep }) {
+      let before = 0;
+      onStep(({ step, instant }) => {
+        el.toggleAttribute('data-done', step >= DONE);
+        if (step === MOVE && before === MOVE - 1 && !instant) {
+          // the sum starts where it stood in front of V and travels to its place inside the brackets
+          const from = el.querySelector('.outside .sigma').getBoundingClientRect().left;
+          const sigma = el.querySelector('.inside .sigma');
+          const scale = el.getBoundingClientRect().width / 1280;
+          const shift = (from - sigma.getBoundingClientRect().left) / scale;
+          sigma.animate([{ transform: `translateX(${shift}px)` }, { transform: 'none' }],
+            { duration: 650, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' });
+        }
+        before = step;
+      });
     },
   });
 })();
