@@ -267,6 +267,7 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
     read: '#0f766e',  // the read router r_t of triadic attention: teal (its write router takes write pink)
     metric: '#0f766e', // chunking: the measures work / persistent memory / sequential passes: teal
     sweet: '#667a1e', // the parallelism comparison: the sweet spot (sequential chunks): olive
+    okay: '#d97706',  // takeaways: a cost that is merely ok: orange (good is sweet, bad is maroon)
     mem1: '#0f766e',  // memory 1 of a mixture of memories: teal
     mem2: '#d97706',  // memory 2: orange
     mem3: '#2f86d6',  // memory 3: sky blue
@@ -3398,10 +3399,10 @@ Deck.slide({
 </script>
     <script>
 // pages.md § Comparing parallelism: one table, rows = ways to run linear attention over T tokens.
-// Steps: 0 = the column names; 1-4 = one row per click.
+// Steps: 0 = the hedge and the column names; 1-4 = one row per click.
 // pages.md names the rows and columns only; the entries are for plain (additive) linear attention with
 // d-sized keys and values, as in the chunking pages:
-//   work              per-token outer products and readouts, or the T x T scores (attn-like)
+//   total work        per-token outer products and readouts, or the T x T scores (attn-like)
 //   persistent memory what training keeps for the backward pass (states, or just the activations);
 //                     sequential: the activations and one state, the earlier states being rebuilt in
 //                     reverse (the author chose to leave that unsaid on the slide)
@@ -3412,7 +3413,7 @@ Deck.slide({
 // deck's cost to watch) and the sequential chunks' entries are olive; the rest is ink.
 (() => {
   const tex = (body) => `\\(${body}\\)`;
-  const columns = ['work', 'persistent memory', 'sequential passes'];
+  const columns = ['total work', 'persistent memory', 'sequential passes'];
   const bad = (c) => [c, 'bad'];        // the cost that rules a row out
   const good = (c) => [c, 'good'];      // the row that is the sweet spot
   const rows = [
@@ -3432,6 +3433,8 @@ Deck.slide({
     html: `
       <h2>Comparing parallelism</h2>
 
+      <p class="hedge">Very hand-wavily</p>
+
       <table>
         <thead><tr><td></td>${columns.map((name) => `<th scope="col">${name}</th>`).join('')}</tr></thead>
         <tbody>${rows.map(([name, ...costs], i) => `
@@ -3442,6 +3445,7 @@ Deck.slide({
       <p class="footnote" data-step="${rows.length}" data-anim="fade"><sup>*</sup>${tex('c = d')}</p>
     `,
     css: `
+      #comparing-parallelism p.hedge { margin: -12px 0 0; color: var(--ink); }
       #comparing-parallelism table { width: 100%; margin-top: 24px; border-collapse: collapse; table-layout: fixed; font-size: 28px; color: var(--ink); white-space: nowrap; }
       #comparing-parallelism :is(th, td) { height: 76px; padding: 0; text-align: center; vertical-align: middle; }
       #comparing-parallelism thead th { font-size: 25px; font-weight: 650; }
@@ -3449,6 +3453,75 @@ Deck.slide({
       #comparing-parallelism td.bad { color: var(--c-maroon); }
       #comparing-parallelism td.good { color: var(--c-sweet); }
       #comparing-parallelism p.footnote { position: absolute; left: 96px; bottom: 26px; margin: 0; font-size: 15px; color: var(--muted); }
+    `,
+  });
+})();
+</script>
+    <script>
+// pages.md § Takeaways: four numbered points; the second carries the variants, each as one equation in
+// words, in two aligned columns (the test-time training learners at the left).
+// Steps: 0 = the first point; 1 = the second; 2-7 = its variants, one per click (down the left column,
+//        then the right); 8, 9 = the third and fourth points.
+// As elsewhere, list items end without a period; "triadic" and "attn" are lower-case here by request.
+// Colours: pages.md "<...>" and the variant names in the theme colour and bold. In the fourth point,
+// colour replaces pages.md's adjectives: each cost is good (olive), ok (orange) or bad (maroon); memory
+// is only good or bad, so pages.md's "ok memory" counts as good. The rest is ink.
+(() => {
+  const tex = (body) => `\\(${body}\\)`;
+  const theme = (body) => `<span class="theme">${body}</span>`;
+  const columns = [
+    [
+      ['GLA', 'dot-product loss with per-channel weight decay'],
+      ['GDN', `${tex('L_2')} loss with scalar weight decay`],
+      ['KDA', 'GDN with channel-wise weight decay'],
+    ],
+    [
+      ['MoM', 'MoE plugin'],
+      ['triadic', 'kron-factorized state'],
+      ['attn', 'retrieval with kernel estimate'],
+    ],
+  ];
+  const VARIANTS = 2;                  // the click on which the first variant arrives
+  const AFTER = VARIANTS + columns.flat().length;
+  // a variant is three grid cells that arrive together
+  const column = (entries, c) => `<div class="variants">${entries.map(([name, what], i) => {
+    const step = `data-step="${VARIANTS + c * columns[0].length + i}" data-anim="fade"`;
+    return `<span class="theme" ${step}>${name}</span><span ${step}>=</span><span ${step}>${what}</span>`;
+  }).join('')}</div>`;
+
+  // one way of running linear attention: how good its work, memory and parallelism each are
+  const rated = (rating, body) => `<span class="${rating}">${body}</span>`;
+  const tradeoff = (power, work, memory, parallelism) => `<span class="whole">(${rated(work, `${tex(power)} work`)}, ${rated(memory, 'memory')}, ${rated(parallelism, 'parallelism')})</span>`;
+
+  Deck.slide({
+    id: 'takeaways',
+    title: 'Takeaways',
+    html: `
+      <h2>Takeaways</h2>
+
+      <ol>
+        <li>${theme('linear attn')}: replacing softmax with dot product unlocks constant ${tex('d^2')}-sized state</li>
+        <li data-step="1">a useful ${theme('test-time training perspective')}
+          <div class="families">${columns.map(column).join('')}</div>
+        </li>
+        <li data-step="${AFTER}">${theme('associative scan')} provides theoretical prefill parallelism but no one uses them</li>
+        <li data-step="${AFTER + 1}">chunking strikes the sweet spot between ${tradeoff('T^2', 'bad', 'good', 'good')}, ${tradeoff('T', 'good', 'good', 'bad')}, and ${tradeoff('T', 'good', 'bad', 'okay')}</li>
+      </ol>
+    `,
+    css: `
+      #takeaways ol { margin: 0; padding-left: 32px; color: var(--ink); }
+      #takeaways ol > li { margin-bottom: 34px; padding-left: 6px; }
+      #takeaways ol > li:last-child { margin-bottom: 0; }
+      #takeaways ol > li::marker { color: var(--theme); }
+      #takeaways .families { display: flex; gap: 40px; margin-top: 16px; }
+      #takeaways .variants { display: grid; grid-template-columns: repeat(3, max-content); align-items: baseline;
+        gap: 6px 10px; align-content: start; font-size: 22px; white-space: nowrap; }
+      #takeaways .variants > .theme { justify-self: end; }
+      #takeaways .whole { white-space: nowrap; }
+      #takeaways :is(.good, .okay, .bad) { font-weight: 600; }
+      #takeaways .good { color: var(--c-sweet); }
+      #takeaways .okay { color: var(--c-okay); }
+      #takeaways .bad { color: var(--c-maroon); }
     `,
   });
 })();
