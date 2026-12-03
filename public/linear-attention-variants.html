@@ -189,7 +189,7 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
 .slide [data-step-out] { transition: opacity 0.5s var(--ease), transform 0.5s var(--ease); }
 .slide [data-step]:not(.is-shown),
 .slide [data-step-out]:not(.is-shown) { opacity: 0; pointer-events: none; }
-.slide [data-step]:not(.is-shown):not([data-anim='fade']) { transform: translateY(14px); }
+.slide [data-step]:not(.is-shown):not([data-anim='fade']) { transform: translateY(5px); }
 
 /* Instant state changes: scroll view, stepping back into a slide, first paint. */
 .slide[data-instant] * {
@@ -635,14 +635,17 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
  *   Deck.slide({ id: 'my-slide', steps: w.lastStep, html: `... ${w.html} ...`, css: `... ${w.css}`, setup: w.setup });
  *
  * One click per phase, tokens t = demoT..lastT. Phases per token:
- *   arrive  x_t arrives; the previous S_t slides over into the S_{t-1} slot
+ *   arrive  x_t and S_{t-1}
  *   born    x_t -> v_t, k_t, q_t (and the gate vector, if `gate`)
- *   gate    (only if `gate`) the gate moves next to S_{t-1} and decays it:
+ *   gate    (only if `gate`) the gate slides next to S_{t-1} and decays it:
  *             gate: 'rows' -> alpha_t column left of S_{t-1}, scales each v (row) dimension: Diag(alpha_t) S_{t-1}
  *             gate: 'cols' -> gate row above S_{t-1}, scales each k (column) dimension: S_{t-1} Diag(g)
- *   outer   v_t, k_t move into the outer product |v_t><k_t|
+ *   outer   v_t, k_t slide into place around their outer product |v_t><k_t|
  *   add     S_{t-1} + |v_t><k_t| = S_t
- *   read    (unless readout: false) q_t moves above o_t; o_t = S_t q_t (boxed: the output)
+ *   read    (unless readout: false) q_t slides above o_t; o_t = S_t q_t (boxed: the output)
+ *
+ * Motion: fades, plus one short slide: a vector in use goes from the birth row, where a pale copy stays, into its
+ * place, every cell in a straight line (no rotation).
  *
  * The widget root is `.recurrent`; position it from the slide's own CSS (e.g. absolute, top-right).
  * Colours come from deck/palette.js (the gate uses alpha's); x_t, o_t and the state are black.
@@ -693,16 +696,13 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
     const W = readout ? G.o.x + CELL + 30 : G.cur.x + M;
     const H = Y0 + M + 28;
 
-    const centre = (b, w, h) => [b.x + w / 2, b.y + h / 2];
-    const offset = (from, to) => [to[0] - from[0], to[1] - from[1]];
-    const FLY = {
-      v: { phase: 'outer', home: offset(centre(G.v, CELL, M), centre(G.vCol, CELL, M)), rot: 0 },
-      k: { phase: 'outer', home: offset(centre(G.k, CELL, M), centre(G.kRow, M, CELL)), rot: -90 },
+    // where each vector is used, from which phase on, and whether it lies flat there
+    const HOME = {
+      v: { phase: 'outer', box: G.vCol },
+      k: { phase: 'outer', box: G.kRow, row: true },
     };
-    if (readout) FLY.q = { phase: 'read', home: offset(centre(G.q, CELL, M), centre(G.qCol, CELL, M)), rot: 0 };
-    if (AXIS === 'cols') FLY.g = { phase: 'gate', home: offset(centre(G.g, CELL, M), centre(G.gRow, M, CELL)), rot: -90 };
-    if (AXIS === 'rows') FLY.g = { phase: 'gate', home: offset(centre(G.g, CELL, M), centre(G.gCol, CELL, M)), rot: 0 };
-    const FROM_X = (b) => offset(centre(b, CELL, M), centre(G.x, CELL, M));
+    if (readout) HOME.q = { phase: 'read', box: G.qCol };
+    if (AXIS) HOME.g = { phase: 'gate', box: AXIS === 'cols' ? G.gRow : G.gCol, row: AXIS === 'cols' };
 
     // ---- deterministic data ----
     const T = lastT;
@@ -731,6 +731,15 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
     const from = (phase) => (phase ? ` data-from="${phase}"` : '');
     const grid = (cls, b, rows, cols, phase) =>
       `<div class="mat ${cls}"${from(phase)} style="left:${b.x}px; top:${b.y}px; --cols:${cols}">${'<i></i>'.repeat(rows * cols)}</div>`;
+    const mover = (n) => {
+      const { box, row } = HOME[n];
+      const cells = Array.from({ length: D }, (_, i) => {
+        const dx = G[n].x - (box.x + (row ? i * P : 0));
+        const dy = G[n].y + i * P - (box.y + (row ? 0 : i * P));
+        return `<i style="--dx:${dx}px; --dy:${dy}px"></i>`;
+      }).join('');
+      return `<div class="mat vec ${n} mover" style="left:${box.x}px; top:${box.y}px; --cols:${row ? D : 1}">${cells}</div>`;
+    };
     const cap = (x, y, tex, cls = '', phase) => `<div class="cap ${cls}"${from(phase)} style="left:${x}px; top:${y}px">${tex}</div>`;
     const under = (b, w, y, tex, cls = '', phase) => cap(b.x + w / 2, y, tex, `center ${cls}`, phase);
     const op = (g, text, phase, cls = '') => `<div class="op ${cls}"${from(phase)} style="left:${g.x}px; top:${Y0 + M / 2 - 12}px; width:${g.w}px">${text}</div>`;
@@ -764,8 +773,9 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
         `<div class="final" data-from="read" style="left:${G.o.x - 5}px; top:${G.o.y - 5}px; width:${CELL + 10}px; height:${M + 10}px"></div>`,
         cap(G.o.x + CELL + 8, Y0 + M / 2 - 9, String.raw`\(o_t\)`, '', 'read'),
       ] : []),
-      // vectors that fly from the birth row into place (drawn last, on top)
-      ...BORN.map((n) => grid(`vec ${n} fly`, G[n], D, 1)),
+      // bright vectors, laid out where they are used and shifted cell by cell to the birth row until then
+      // (drawn last, on top)
+      ...BORN.map((n) => mover(n)),
     ].join('');
 
     const eqs = equations.length
@@ -776,7 +786,7 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
 
     const html = `
       <div class="recurrent" data-step="${firstStep}" data-anim="fade" style="width:${W}px">
-        <div class="stream" style="height:${H}px; --slide:${G.prev.x - G.cur.x}px" aria-label="${ariaLabel}">${parts}</div>
+        <div class="stream" style="height:${H}px" aria-label="${ariaLabel}">${parts}</div>
         ${eqs}
       </div>`;
 
@@ -798,18 +808,12 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
       ${S} .vec.g { --c: var(--rgb-a); }
       ${S} .outer, ${S} .state { --c: var(--rgb-x); }
       ${S} .outer i, ${S} .state i { background: rgb(var(--c) / calc(0.1 + var(--a, 0) * 0.55)); }  /* large black grids: keep them light */
+      ${S} .mover i { transition: transform 0.6s var(--ease), background-color 0.5s var(--ease); }
+      ${S} .mover.waiting i { transform: translate(var(--dx), var(--dy)); }
       ${S} .ghost { opacity: 0.3; }
       ${S} .ghost.off { opacity: 0; }
       ${S} .final { border: 2px solid rgb(var(--rgb-x)); border-radius: 7px; }
 
-      ${S} .fly { transform: translate(var(--dx, 0px), var(--dy, 0px)) rotate(var(--rot, 0deg)); transition: transform 0.75s var(--ease), opacity 0.4s var(--ease); }
-      ${S} .stream.snap .fly, ${S} .stream.snap .mat i { transition: none; }
-
-      /* new token: the finished S_t slides over and becomes S_{t-1} */
-      ${S} .cur-part { transition: opacity 0.45s var(--ease), translate 0.7s var(--ease); }
-      ${S} .stream.sliding .cur-part { opacity: 1 !important; translate: var(--slide) 0; }
-      ${S} .stream.sliding .prev-part { opacity: 0; transition: none; }
-      ${S} .stream.reset .cur-part { transition: none; }
 
       ${S} .cap { font-size: 18px; line-height: 1; color: var(--ink); white-space: nowrap; }
       ${S} .cap.center { transform: translateX(-50%); }
@@ -833,41 +837,18 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
         x: cells('.vec.x'), v: cells('.vec.v'), k: cells('.vec.k'), q: cells('.vec.q'), g: cells('.vec.g'),
         outer: cells('.outer'), prev: cells('.state.prev'), cur: cells('.state.cur'), o: cells('.out'),
       };
-      const flyers = Object.fromEntries(BORN.map((n) => [n, root.querySelector(`.fly.${n}`)]));
+      const movers = Object.fromEntries(BORN.map((n) => [n, root.querySelector(`.mover.${n}`)]));
       const paint = (lists, values, max = 1) =>
         lists.forEach((list) => list.forEach((cell, i) => cell.style.setProperty('--a', (values[i] / max).toFixed(3))));
-      const place = (node, [dx, dy], rot = 0) => {
-        node.style.setProperty('--dx', `${dx}px`);
-        node.style.setProperty('--dy', `${dy}px`);
-        node.style.setProperty('--rot', `${rot}deg`);
-      };
 
-      let settle = 0;
-      const finishSlide = () => {
-        clearTimeout(settle);
-        settle = 0;
-        if (!root.classList.contains('sliding')) return;
-        root.classList.add('reset');
-        root.classList.remove('sliding');
-        requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('reset')));
-      };
-
-      function render(t, p, animate) {
-        finishSlide();
+      function render(t, p) {
         const name = PHASES[p];
-        if (p === 0) {
-          // flyers jump home without animating backwards across the diagram
-          root.classList.add('snap');
-          requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('snap')));
-        }
         root.dataset.phase = name;
         gated_.forEach((node) => node.classList.toggle('off', p < at(node.dataset.from)));
         eqEls.forEach((node) => node.classList.toggle('hot', (equations[node.dataset.i].hot || [equations[node.dataset.i].phase]).includes(name)));
         for (const n of BORN) {
-          if (p === 0) place(flyers[n], FROM_X(G[n]));
-          else if (p >= at(FLY[n].phase)) place(flyers[n], FLY[n].home, FLY[n].rot);
-          else place(flyers[n], [0, 0]);
-          flyers[n].classList.toggle('off', p === 0);
+          movers[n].classList.toggle('off', p === 0);
+          movers[n].classList.toggle('waiting', p < at(HOME[n].phase));
         }
         paint(C.x, xs[t]);
         paint(C.v, vs[t]);
@@ -876,26 +857,15 @@ button:focus-visible { outline: 2px solid var(--theme); outline-offset: 2px; }
         paint(C.g, gs[t]);
         paint(C.outer, outer(t), MAX_OUTER);
         paint(C.prev, AXIS && p >= at('gate') ? gated[t] : states[t - 1], MAX_S);
+        paint(C.cur, states[t], MAX_S);
         paint(C.o, outputAt(t), MAX_O);
-
-        if (p === 0 && animate && t > demoT) {
-          // the S_t block still shows the previous token's state; slide it into the S_{t-1} slot
-          paint(C.cur, states[t - 1], MAX_S);
-          root.classList.add('sliding');
-          settle = setTimeout(() => {
-            finishSlide();
-            paint(C.cur, states[t], MAX_S);
-          }, 750);
-        } else {
-          paint(C.cur, states[t], MAX_S);
-        }
       }
 
-      onStep(({ step, instant }) => {
+      onStep(({ step }) => {
         const i = Math.max(0, step - firstStep);
         const t = Math.min(lastT, demoT + Math.floor(i / PHASES.length));
         const p = step < firstStep ? 0 : i % PHASES.length;
-        render(t, p, !instant);
+        render(t, p);
       });
     }
 
@@ -1236,7 +1206,7 @@ Deck.slide({
       #bra-ket .spacer { grid-column: 1 / -1; }
       #bra-ket .row { display: contents; }
       #bra-ket .row > * { transition: opacity 0.5s var(--ease), transform 0.5s var(--ease); }
-      #bra-ket .row:not(.is-shown)[data-step] > * { opacity: 0; transform: translateY(14px); }
+      #bra-ket .row:not(.is-shown)[data-step] > * { opacity: 0; transform: translateY(5px); }
 
       #bra-ket .label { padding-right: 36px; font-size: 26px; font-weight: 500; color: var(--ink); }
       #bra-ket .lhs, #bra-ket .rhs { font-size: 34px; color: var(--ink); }
@@ -1329,7 +1299,7 @@ Deck.slide({
     #linear-attention .derivation { display: grid; grid-template-columns: auto auto auto 1fr; column-gap: 16px; row-gap: 14px; align-items: baseline; font-size: 28px; color: var(--ink); }
     #linear-attention .line { display: contents; }
     #linear-attention .line > * { transition: opacity 0.5s var(--ease), transform 0.5s var(--ease); }
-    #linear-attention .line:not(.is-shown) > * { opacity: 0; transform: translateY(14px); }
+    #linear-attention .line:not(.is-shown) > * { opacity: 0; transform: translateY(5px); }
     #linear-attention .lhs { justify-self: end; }
     #linear-attention .named { margin-left: 18px; }
     #linear-attention .state-note { margin-left: 22px; font-size: 24px; color: var(--muted); white-space: nowrap; }
@@ -1370,15 +1340,15 @@ Deck.slide({
 </script>
     <script>
 // pages.md § Gated linear attention (GLA).
-// Steps: 0 = recap of the linear-attention recurrence; 1 = KV-cache vs state size; 2 = "when queried ..." (theme);
-//        3 = "But! ||S_t|| grows?"; 4 = "add a decay factor alpha_t"; 5 = gated recurrence;
-//        6 = "attenuates each k_t feature dimension (column)"; 7 = typical GLA alpha_t + block diagram (right, bottom);
-//        8.. = state diagram: attenuate the columns with Diag(alpha_t), then add |v_t><k_t| (no readout), one pass
+// Steps: 0 = recap of the linear-attention recurrence; 1, 2 = KV-cache vs state; 3 = "when queried ..." (theme);
+//        4 = "But! ||S_t|| grows?"; 5 = "add a decay factor alpha_t"; 6 = gated recurrence;
+//        7 = the "easy" line folds away; 8 = "attenuates each k_t feature dimension (column)";
+//        9 = typical GLA alpha_t + block diagram (right, bottom); 10.. = state diagram: attenuate the columns with Diag(alpha_t), then add |v_t><k_t| (no readout), one pass
 //        (token t = 3).
 (() => {
   const recurrent = StateStream.create({
     id: 'gla',
-    firstStep: 8,
+    firstStep: 10,
     demoT: 3,
     lastT: 3,
     gate: 'cols',
@@ -1423,7 +1393,7 @@ Deck.slide({
   const BD_W = X.alpha + BD.cell;
   const BD_TOP = 60; // room above for the b_alpha input
   const blockDiagram = `
-    <div class="bd" data-step="7" data-anim="fade" style="width:${BD_W}px; height:${BD_TOP + BD.h + 30}px"
+    <div class="bd" data-step="9" data-anim="fade" style="width:${BD_W}px; height:${BD_TOP + BD.h + 30}px"
          aria-label="alpha_t = sigma(W_2 W_1 x_t + b_alpha): a rank-16 bottleneck, a bias, then a sigmoid">
       <svg viewBox="0 ${-BD_TOP} ${BD_W} ${BD_TOP + BD.h}" width="${BD_W}" height="${BD_TOP + BD.h}">
         ${pieces.map((piece, i) => `<g style="--i:${i}">${piece.svg}</g>`).join('')}
@@ -1445,34 +1415,45 @@ Deck.slide({
       <div class="text">
         <div class="recap">\[ S_t = S_{t-1} + \cv{|v_t\rangle}\ck{\langle k_t|}, \quad |o_t\rangle = S_t\cq{|q_t\rangle} \]</div>
 
-        <p data-step="1">Instead of storing \(Td\) sized KV-caches, we only need to keep \(d^2\) sized state matrix!</p>
-        <p class="theme-line" data-step="2">when queried \(\cq{|q_t\rangle} = \ck{|k_t\rangle}\), returns \(\cv{|v_t\rangle}\)</p>
-
-        <p class="but" data-step="3">But! \(\|S_t\|\) tends to grow monotonically?</p>
-        <ul data-step="4">
-          <li>easy, let's add a decay factor \(\ca{\alpha_t}\)</li>
+        <ul class="views">
+          <li data-step="1">we can store \(Td\)-sized KV-caches and compute \(\cv{V}(\ck{K^T}\cq{Q})\)</li>
+          <li data-step="2">or, we can store \(d^2\)-sized state and compute \((\cv{V}\ck{K^T})\cq{Q}\)</li>
         </ul>
-        <div class="formula" data-step="5">\[ S_t = S_{t-1} \ca{\mathrm{Diag}(\alpha_t)} + \cv{|v_t\rangle}\ck{\langle k_t|} \]</div>
-        <ul data-step="6">
+        <p class="theme-line" data-step="3">when queried \(\cq{|q_t\rangle} = \ck{|k_t\rangle}\), returns \(\cv{|v_t\rangle}\)</p>
+
+        <p class="but" data-step="4">But! \(\|S_t\|\) tends to grow monotonically?</p>
+        <div class="easy">
+          <ul data-step="5">
+            <li>easy, let's add a decay factor \(\ca{\alpha_t}\)</li>
+          </ul>
+        </div>
+        <div class="formula" data-step="6">\[ S_t = S_{t-1} \ca{\mathrm{Diag}(\alpha_t)} + \cv{|v_t\rangle}\ck{\langle k_t|} \]</div>
+        <ul data-step="8">
           <li>attenuates each <span class="theme">\(\ck{k_t}\) feature dimension</span> (column)</li>
         </ul>
 
-        <div class="specific" data-step="7">
+        <div class="specific" data-step="9">
           <p>Typical GLA implementation</p>
           <div class="formula centered">\[ \ca{\alpha_t \approx \sigma(W_2 W_1 x_t + b_\alpha)} \]</div>
         </div>
       </div>
     `,
     css: `
-      #gla h2 { margin-bottom: 16px; }
-      #gla .text { max-width: 600px; font-size: 23px; color: var(--ink); }
+      #gla h2 { margin-bottom: 24px; }
+      #gla .text { max-width: 720px; font-size: 23px; color: var(--ink); }
       #gla .text p { margin: 0 0 10px; }
       #gla .text ul { margin: 0 0 10px; }
-      #gla .recap { margin-bottom: 22px; font-size: 25px; }
-      #gla .theme-line { color: var(--theme); }
-      #gla .text .but { margin-top: 26px; }
+      #gla .recap { margin-bottom: 20px; font-size: 25px; }
+      #gla .text .theme-line { color: var(--theme); }
+      #gla .text .views li { margin-bottom: 6px; }
+      #gla .text .theme-line { margin: 14px 0 0; }
+      #gla .text .but { margin: 32px 0 8px; }
       #gla .formula { margin: 4px 0 10px; font-size: 26px; }
-      #gla .specific { margin-top: 22px; }
+      /* the "easy" line: its height closes to 0, so the rest moves up */
+      #gla .easy { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.5s var(--ease), opacity 0.25s var(--ease); }
+      #gla .easy > ul { min-height: 0; margin: 0; overflow: hidden; }
+      #gla [data-folded] .easy { grid-template-rows: 0fr; opacity: 0; }
+      #gla .specific { margin-top: 32px; }
       #gla mjx-container[display="true"] { margin: 0 !important; text-align: left !important; }
       #gla .formula.centered mjx-container[display="true"] { text-align: center !important; }
 
@@ -1492,12 +1473,11 @@ Deck.slide({
       #gla .bd .lbl.in { color: var(--c-a); }
       #gla .bd .lbl.dim { font-size: 14px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
       #gla .bd .lbl.sig { font-size: 19px; }
-
-      /* reveal the block diagram left to right */
-      #gla .bd g, #gla .bd .lbl { transition: opacity 0.35s var(--ease); transition-delay: calc(var(--i) * 70ms); }
-      #gla .bd:not(.is-shown) g, #gla .bd:not(.is-shown) .lbl { opacity: 0; transition-delay: 0ms; }
     ` + recurrent.css,
-    setup: recurrent.setup,
+    setup(api) {
+      recurrent.setup(api);
+      api.onStep(({ step }) => api.el.toggleAttribute('data-folded', step >= 7));
+    },
   });
 })();
 </script>
@@ -2072,35 +2052,34 @@ Deck.slide({
 // key) and the content key. The copies predict v_t together: the sum sits inside the norm, which is
 // what adds the off-diagonal (memory-to-memory) update terms compared with a mixture of memories.
 // Visual (top right): the state as 2-d |v> x <k| matrices stacked along a third axis <r|.
-// Steps: 0 = KDA states (one matrix); 1 = "consider E copies" (the copies slide out behind it, <r| axis);
+// Steps: 0 = KDA states (one matrix); 1 = "consider E copies" (its copies behind it, <r| axis);
 //        2 = o_t and L_t as sums over copies; 3 = first interpretation; 4 = both sums are replaced by
 //        S_t applied to a Kronecker product; 5 = second interpretation; 6 = the loss it differs from:
 //        mixture of memories (previous page); 7 = L_t goes back to its sum over copies, to compare.
 // Colours: the read router r and the write router w each have one, shared by their symbol in the formulas
-// and their phrase ("reads |r_t>", "writes |w_t>") below; the diagram's axes take k, v and r's colours;
+// and their phrase ("reads |r_t>", "writes |w_t>") below; |k> and |v> match the diagram's axes;
 // everything else is ink (the state black). e indexes the memory copy.
 (() => {
   const tex = (body) => `\\(\\displaystyle ${body}\\)`;
   const math = (body) => `\\(${body}\\)`;
   // the router-weighted sum of the copies applied to `x`; reads and writes have their own router
   const dyed = (cls, body) => String.raw`\class{${cls}}{${body}}`;
-  const mixed = (router, colour, x) => String.raw`\sum_{e} ${dyed(colour, `${router}_t^{(e)}`)} S_t^{(e)} |${x}_t\rangle`;
+  // k and v in the colours of the picture's axes; q (read along the k axis) stays ink
+  const ket = (x) => (x === 'q' ? String.raw`|q_t\rangle` : String.raw`\c${x}{|${x}_t\rangle}`);
+  const mixed = (router, colour, x) => String.raw`\sum_{e} ${dyed(colour, `${router}_t^{(e)}`)} S_t^{(e)} ${ket(x)}`;
   // the same with the stacked state S_t applied to the key tensored with the router
-  const kron = (router, colour, x) => String.raw`S_t \big( |${x}_t\rangle \otimes ${dyed(colour, `|${router}_t\\rangle`)} \big)`;
-  // one piece of a formula giving way to another: the old one closes up as the new one opens
+  const kron = (router, colour, x) => String.raw`S_t \big( ${ket(x)} \otimes ${dyed(colour, `|${router}_t\\rangle`)} \big)`;
+  // one piece of a formula giving way to another, in place
   const SWAP = 4;
   const RESTORE = 7;
-  const slot = (when, body) => `<span class="slot" ${when} data-anim="fade"><span class="in">${tex(body)}</span></span>`;
-  // `restore`: the step at which the first piece comes back (omit to keep the second one)
-  const swap = (before, after, restore) =>
-    slot(`data-step-out="${SWAP}"`, before)
-    + slot(`data-step="${SWAP}"${restore ? ` data-step-out="${restore}"` : ''}`, after)
-    + (restore ? slot(`data-step="${restore}"`, before) : '');
+  const faces = (...forms) => `<span class="swap">${forms.map(([when, body]) =>
+    `<span class="face" ${when} data-anim="fade">${tex(body)}</span>`).join('')}</span>`;
+  const loss = (inner) => String.raw`\mathcal{L}_t = \dfrac{1}{2} \big\lVert ${ket('v')} - ${inner} \big\rVert^2`;
+  const output = (inner) => String.raw`|o_t\rangle = ${inner}`;
+  const summed = mixed('w', 'writes', 'k');
   const formulas = [
-    tex(String.raw`|o_t\rangle = {}`) + swap(mixed('r', 'reads', 'q'), kron('r', 'reads', 'q')),
-    tex(String.raw`\mathcal{L}_t = \dfrac{1}{2} \big\lVert |v_t\rangle - {}`)
-      + swap(mixed('w', 'writes', 'k'), kron('w', 'writes', 'k'), RESTORE)
-      + tex(String.raw`\big\rVert^2`),
+    faces([`data-step-out="${SWAP}"`, output(mixed('r', 'reads', 'q'))], [`data-step="${SWAP}"`, output(kron('r', 'reads', 'q'))]),
+    faces([`data-step-out="${SWAP}"`, loss(summed)], [`data-step="${SWAP}" data-step-out="${RESTORE}"`, loss(kron('w', 'writes', 'k'))], [`data-step="${RESTORE}"`, loss(summed)]),
   ];
 
   // ---- the stacked state: E matrices, rows |v>, columns <k|, copies receding up and to the right ----
@@ -2159,7 +2138,7 @@ Deck.slide({
           <li data-step="3">using a ${math('dE')}-sized value-retrieval key dimension, kron-factorized to ${math('d + E')} instead</li>
           <li data-step="5">MoM with full decoupled <span class="reads">reads ${math(String.raw`|r_t\rangle`)}</span> and <span class="writes">writes ${math(String.raw`|w_t\rangle`)}</span> <span class="aside">(differs by off-diagonal term)</span></li>
         </ul>
-        <div class="contrast" data-step="6">${tex(String.raw`\mathcal{L}_t^{\text{GDN-MoM}} = \sum_{e \in \text{top-}k} ${dyed('writes', 'w_t^{(e)}')} \dfrac{1}{2} \big\lVert |v_t\rangle - S_t^{(e)} |k_t\rangle \big\rVert^2`)}</div>
+        <div class="contrast" data-step="6">${tex(String.raw`\mathcal{L}_t^{\text{GDN-MoM}} = \sum_{e \in \text{top-}k} ${dyed('writes', 'w_t^{(e)}')} \dfrac{1}{2} \big\lVert ${ket('v')} - S_t^{(e)} ${ket('k')} \big\rVert^2`)}</div>
       </div>
     `,
     css: `
@@ -2169,10 +2148,10 @@ Deck.slide({
       #triadic .formulas { display: flex; align-items: center; gap: 72px; margin: 24px 0 0 40px; font-size: 28px; color: var(--ink); white-space: nowrap; }
       #triadic .readings { margin-top: 24px; }
 
-      /* formula pieces that trade places: the old fades first, the new fades in once there is room */
-      #triadic .slot { display: inline-grid; grid-template-columns: 0fr; transition: grid-template-columns 0.5s var(--ease), opacity 0.2s var(--ease); }
-      #triadic .slot.is-shown { grid-template-columns: 1fr; transition: grid-template-columns 0.5s var(--ease), opacity 0.35s var(--ease) 0.25s; }
-      #triadic .slot > .in { min-width: 0; white-space: nowrap; }
+      /* formulas that trade places: the old one fades out, then the new one in */
+      #triadic .swap { display: inline-grid; justify-items: start; align-items: baseline; }
+      #triadic .face { grid-area: 1 / 1; transition: opacity 0.25s var(--ease); }
+      #triadic .face.is-shown { transition: opacity 0.35s var(--ease) 0.2s; }
 
       /* top right: the stacked state */
       #triadic .stack { position: absolute; top: 48px; right: 64px; }
@@ -2184,8 +2163,6 @@ Deck.slide({
       #triadic .stack .axis.k { stroke: var(--c-k); }
       #triadic .stack .axis.r { stroke: var(--c-read); }
       #triadic .stack .lbl { position: absolute; transform: translate(-50%, -50%); font-size: 22px; line-height: 1; white-space: nowrap; }
-      /* the copies start hidden behind the front matrix (30px = ST.off per layer) */
-      #triadic .stack .copy:not(.is-shown) { transform: translate(calc(var(--z) * -30px), calc(var(--z) * 30px)); }
       #triadic .contrast { margin: 28px 0 0 40px; font-size: 26px; color: var(--ink); white-space: nowrap; }
       #triadic .readings ul { margin-top: 14px; color: var(--ink); }
       #triadic .aside { font-size: 20px; color: var(--muted); white-space: nowrap; }
@@ -2503,7 +2480,7 @@ Deck.slide({
   const yAt = (row) => H - NODE / 2 - row * RISE;
   const on = (row) => `data-step="${UP + row}" data-anim="fade"`;
   // from the top of one node to the bottom of another
-  const link = (x1, row1, x2, row2, attrs = 'pathLength="1"') =>
+  const link = (x1, row1, x2, row2, attrs = '') =>
     `<path ${attrs} d="M${x1} ${yAt(row1) - NODE / 2}L${x2} ${yAt(row2) + NODE / 2}" />`;
   const node = (x, row, body, when = on(row), cls = '') =>
     `<div class="node ${cls}" ${when} style="left:${x}px; top:${yAt(row)}px">\\(${body}\\)</div>`;
@@ -2589,10 +2566,6 @@ Deck.slide({
       /* dashed: a sum from the upward pass, used again on the way down */
       #scans .tree g path.reuse { stroke-dasharray: 3 5; stroke-opacity: 0.6; }
 
-      /* each click adds a level: its edges draw upwards, then its nodes appear */
-      #scans .tree g path { stroke-dasharray: 1 1; transition: stroke-dashoffset 0.4s var(--ease); }
-      #scans .tree g:not(.is-shown) path { stroke-dashoffset: 1; }
-      #scans .tree .node:not(.leaf).is-shown { transition-delay: 0.25s; }
     `,
   });
 })();
@@ -2603,9 +2576,9 @@ Deck.slide({
 // Steps: 0 = "Similarly, ..."; 1-3 = the two-step derivation, one line per click; 4 = the derivation
 //        folds away and the composition rule takes its place; 5-8 = the upward half of the tree over the
 //        step maps f_1 ... f_8, one level per click from the leaves; 9 = the requirements; 10 = which
-//        variants meet them; 11 = the cost of the scan (with its footnote); 12 = of the sequential run.
+//        variants meet them; 11 = the cost of the scan; 12 = of the sequential run.
 // Type: 25px text, the rule larger, the bullet and notes smaller. The rule and the tree are centred; the
-// rest hangs left: requirements, then a bullet with the costs grouped under it. Footnote at the foot.
+// rest hangs left: requirements, then a bullet with the costs grouped under it.
 // Colours: ink, plus one for the A element and one for the B element of (A, B) (palette scanA, scanB),
 // by the role a term plays: the composed B is B-coloured as a whole, A_(t+1) inside it included. The
 // scan's memory cost is maroon and bold.
@@ -2644,7 +2617,7 @@ Deck.slide({
       const y = yAt(level);
       if (level) {
         for (const child of [2 * j, 2 * j + 1]) {
-          lines.push(`<path pathLength="1" d="M${xAt(level - 1, child)} ${yAt(level - 1) - NODE / 2}L${x} ${y + NODE / 2}" />`);
+          lines.push(`<path d="M${xAt(level - 1, child)} ${yAt(level - 1) - NODE / 2}L${x} ${y + NODE / 2}" />`);
         }
       }
       const first = j * 2 ** level + 1;
@@ -2667,12 +2640,12 @@ Deck.slide({
   const line = (step, body) => `<div class="row" data-step="${step}">${tex(`{} = ${body}`)}</div>`;
 
   // one row of the cost comparison. All rows share one grid, with the math and the word after it in
-  // separate columns, so that names, bounds, "time" and "persistent memory" each line up.
+  // separate columns, so that names, bounds, "sequential dependence" and "persistent memory" each line up.
   const math = (body) => `\\(${body}\\)`;
-  const cost = (step, name, [time, mark = ''], memory, memoryClass = '') => [
+  const cost = (step, name, depth, memory, memoryClass = '') => [
     ['name theme', name],
-    ['bound', math(time)],
-    ['word', `time${mark}`],
+    ['bound', math(depth)],
+    ['word', 'sequential dependence'],
     [`bound ${memoryClass}`, math(memory)],
     [`word ${memoryClass}`, 'persistent memory'],
   ].map(([cls, body]) => `<span class="${cls}" data-step="${step}" data-anim="fade">${body}</span>`).join('');
@@ -2708,12 +2681,11 @@ Deck.slide({
       <ul class="covers" data-step="${COVERS}">
         <li>all linear-update attn variants are scan-parallelizable. <span class="aside">nonlinearity has gradient interactions!</span>
           <div class="costs">
-            ${cost(STATS, 'scan', [String.raw`O(d^3 \log T)`, '<sup>*</sup>'], 'O(d^2 T)', 'costly')}
-            ${cost(STATS + 1, 'sequential', ['O(d^3 T)'], 'O(d^2)')}
+            ${cost(STATS, 'scan', String.raw`O(d^3 \log T)`, 'O(d^2 T)', 'costly')}
+            ${cost(STATS + 1, 'sequential', 'O(d^3 T)', 'O(d^2)')}
           </div>
         </li>
       </ul>
-      <p class="footnote" data-step="${STATS}" data-anim="fade"><sup>*</sup>sequential matmul; dense transitions</p>
     `,
     css: `
       #scan-composition p { margin: 0; font-size: 25px; color: var(--ink); }
@@ -2735,10 +2707,6 @@ Deck.slide({
         box-sizing: border-box; min-width: 46px; height: ${NODE}px; padding: 0 9px; border: 1.25px solid rgb(var(--rgb-x) / 0.28);
         border-radius: ${NODE / 2}px; background: #fff; font-size: 16px; color: var(--ink); white-space: nowrap; }
       #scan-composition .node mjx-container { margin: 0; }
-      /* each click adds a level: its edges draw upwards, then its nodes appear */
-      #scan-composition .tree g path { stroke-dasharray: 1 1; transition: stroke-dashoffset 0.4s var(--ease); }
-      #scan-composition .tree g:not(.is-shown) path { stroke-dashoffset: 1; }
-      #scan-composition .tree .node:not(.leaf).is-shown { transition-delay: 0.25s; }
 
       #scan-composition p.require { margin-top: 46px; }
       #scan-composition ul.covers { margin: 16px 0 0; font-size: 22px; color: var(--ink); }
@@ -2751,7 +2719,6 @@ Deck.slide({
       #scan-composition .costs .word { padding-left: 0.4em; }
       #scan-composition .costs .costly { color: var(--c-maroon); }
       #scan-composition .costs .word.costly { font-weight: 700; }   /* the words are bold, the math is not */
-      #scan-composition p.footnote { position: absolute; left: 96px; bottom: 26px; font-size: 15px; color: var(--muted); }
 
       #scan-composition .as-a { fill: var(--c-scanA); stroke: var(--c-scanA); }
       #scan-composition .as-b { fill: var(--c-scanB); stroke: var(--c-scanB); }
@@ -2831,7 +2798,7 @@ Deck.slide({
 // Diagram (3 chunks of size c): x = sequence, inputs at the bottom, outputs at the top. One lane carries
 // the state to the right and only its values between chunks are drawn. Within a chunk every token reads
 // the incoming state and adds to the next one at once (parallel arrows, dotted where they meet the
-// lane); chunks follow one another. A click draws the lane, then the arrows, then the pass-on state.
+// lane); chunks follow one another. A click fades in the lane, then the arrows, then the pass-on state.
 // Colours: none on the chunking pages until the user says otherwise; everything is ink.
 (() => {
   const SEQUENCE = 1;                  // the diagram appears, then one click per chunk
@@ -2896,14 +2863,14 @@ Deck.slide({
         label(step, x, Y.o, String.raw`\cdots`, 'out');
         return;
       }
-      columns.push(path([[x, Y.x - 18], [x, Y.o + 18]], 'col', 'pathLength="1"')
+      columns.push(path([[x, Y.x - 18], [x, Y.o + 18]], 'col')
         + head([x, Y.o + 18], true)
         + `<circle class="dot" cx="${x}" cy="${Y.lane}" r="4" />`);
       label(SEQUENCE, x, Y.x, `x_{${tokens[c]}}`, 'sequence');
       label(step, x, Y.o, `o_{${tokens[c]}}`, 'out');
     });
     svg.push(`<g class="chunk" ${fade(step)}>`
-      + path([[from + REACH, Y.lane], [to - REACH - 1, Y.lane]], 'lane', 'pathLength="1"')
+      + path([[from + REACH, Y.lane], [to - REACH - 1, Y.lane]], 'lane')
       + head([to - REACH - 1, Y.lane], false)
       + columns.join('')
       + `<g class="next">${state(to, 2 * i + 3)}</g>`
@@ -2989,15 +2956,11 @@ Deck.slide({
 
       /* one chunk: the incoming state runs across it, its tokens fire together, then the state is passed on */
       #chunking-linear-attention .chunk { transition: opacity 0.2s var(--ease); }
-      #chunking-linear-attention :is(.lane, .col) { stroke-dasharray: 1 1; }
-      #chunking-linear-attention .lane { transition: stroke-dashoffset 0.5s var(--ease); }
-      #chunking-linear-attention .col { transition: stroke-dashoffset 0.45s var(--ease) 0.4s; }
-      #chunking-linear-attention .chunk :is(.head, .dot:not(.next)) { transition: opacity 0.25s var(--ease) 0.7s; }
-      #chunking-linear-attention .chunk .next { transition: opacity 0.4s var(--ease) 0.95s; }
-      #chunking-linear-attention .chunk:not(.is-shown) :is(.lane, .col) { stroke-dashoffset: 1; transition: none; }
-      #chunking-linear-attention .chunk:not(.is-shown) :is(.head, .dot, .next) { opacity: 0; transition: none; }
-      #chunking-linear-attention .lbl.out.is-shown { transition-delay: 0.75s; }
-      #chunking-linear-attention .lbl.pass.is-shown { transition-delay: 0.95s; }
+      #chunking-linear-attention .chunk :is(.col, .col + .head, .dot:not(.next)) { transition: opacity 0.4s var(--ease) 0.2s; }
+      #chunking-linear-attention .chunk .next { transition: opacity 0.4s var(--ease) 0.4s; }
+      #chunking-linear-attention .chunk:not(.is-shown) :is(.col, .col + .head, .dot, .next) { opacity: 0; transition: none; }
+      #chunking-linear-attention .lbl.out.is-shown { transition-delay: 0.2s; }
+      #chunking-linear-attention .lbl.pass.is-shown { transition-delay: 0.4s; }
     `,
     setup({ el, onStep }) {
       onStep(({ step }) => el.toggleAttribute('data-folded', step >= FOLD));
@@ -3195,11 +3158,9 @@ Deck.slide({
       #chunk-delta .line { display: flex; justify-content: center; align-items: baseline; gap: 8px;
         margin-top: 10px; font-size: 28px; color: var(--ink); white-space: nowrap; }
 
-      /* the first line, from the left, clear of the picture; each addition opens up to the right */
+      /* the first line, from the left, clear of the picture; each addition fades in to the right */
       #chunk-delta .line.first { justify-content: flex-start; gap: 0; font-size: 25px; }
-      #chunk-delta .grow { max-width: 0; overflow-x: clip; transition: max-width 0.6s var(--ease), opacity 0.4s var(--ease) 0.15s; }
-      #chunk-delta .grow.is-shown { max-width: 460px; }
-      #chunk-delta .columns.is-shown { padding-left: 36px; }
+      #chunk-delta .columns { padding-left: 36px; }
 
       #chunk-delta .part { margin-top: 40px; }
       #chunk-delta .part.is-shown { transition-delay: 0.2s; }
@@ -3358,9 +3319,8 @@ Deck.slide({
       #chunk-updates .form.inside.is-shown { transition-delay: 0s; }
       #chunk-updates .sigma { display: inline-block; }
 
-      /* last click: the sum form closes up, and what follows moves into its place */
-      #chunk-updates .long { max-width: 460px; overflow-x: clip; transition: max-width 0.6s var(--ease), margin 0.6s var(--ease), opacity 0.3s var(--ease); }
-      #chunk-updates [data-done] .long { max-width: 0; margin-right: -8px; opacity: 0; }
+      /* last click: the sum form goes, and what follows fades in at its place */
+      #chunk-updates [data-done] .long { display: none; }
 
       #chunk-updates .costs { display: grid; grid-template-columns: max-content max-content; justify-content: start; align-items: baseline;
         gap: 28px 32px; margin-top: 48px; }
@@ -3401,6 +3361,9 @@ Deck.slide({
         el.querySelector('.totals').animate([{ opacity: 0 }, { opacity: 1 }], timing);
       };
       onStep(({ step, instant }) => {
+        if (step === DONE && before === DONE - 1 && !instant) {
+          el.querySelector('.last').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 500, easing: 'ease-out' });
+        }
         el.toggleAttribute('data-done', step >= DONE);
         rearrange(step >= SIMPLIFY, instant);
         if (step === MOVE && before === MOVE - 1 && !instant) {
