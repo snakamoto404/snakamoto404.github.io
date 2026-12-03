@@ -920,8 +920,6 @@ Deck.slide({
 </script>
     <script>
 // pages.md § 2 (untitled outline): static, no steps.
-// pages.md crosses the variant names out and replaces them; the author later dropped that animation, so
-// both lines are ordinary bullets.
 Deck.slide({
   id: 'outline',
   title: 'Outline',
@@ -929,7 +927,6 @@ Deck.slide({
     <p class="theme">Semantics</p>
     <ul>
       <li>from attention to linear attention</li>
-      <li>GLA, GDN, KDA, TTT, MoM, Triadic</li>
       <li>contextualizing linear attn variants</li>
     </ul>
     <p><span class="theme">Engineering</span>: scanning and chunking.</p>
@@ -1072,7 +1069,7 @@ Deck.slide({
         <section data-step="6">
           <p class="label">Inference-time</p>
           <ul>
-            <li>maintain prev \(\cq{q}, \ck{k}\) <span class="note" data-step="7" data-anim="fade">\(\leftarrow\) this grows with seqlen</span></li>
+            <li>maintain prev \(\ck{k}, \cv{v}\) <span class="note" data-step="7" data-anim="fade">\(\leftarrow\) this grows with seqlen</span></li>
             <li>each incremental token computes \(\cq{q}, \ck{k}, \cv{v}\) and reduction</li>
           </ul>
         </section>
@@ -1384,7 +1381,7 @@ Deck.slide({
         <p data-step="1">Instead of storing \(Td\) sized KV-caches, we only need to keep \(d^2\) sized state matrix!</p>
         <p class="theme-line" data-step="2">when queried \(\cq{|q_t\rangle} = \ck{|k_t\rangle}\), returns \(\cv{|v_t\rangle}\)</p>
 
-        <p class="but" data-step="3">But! \(\|S_t\|\) grows monotonically?</p>
+        <p class="but" data-step="3">But! \(\|S_t\|\) tends to grow monotonically?</p>
         <ul data-step="4">
           <li>easy, let's add a decay factor \(\ca{\alpha_t}\)</li>
         </ul>
@@ -1443,19 +1440,19 @@ Deck.slide({
 // Steps: 0 = the GLA update; 1 = "blanket forget, then add"; 2 = "But! S_t|k_t> = |v_t> is not strictly true";
 //        3 = earlier "writes" into the |k_t> subspace; 4 = "first erase" + the erase part of the delta-rule
 //        update; 5 = ", then write" + its write term; 6 = factored form; 7 = restore forget-gate
-//        (Diag(alpha_t) flies down from the GLA update to the right of every S_(t-1)); 8 = customize write
-//        strength (beta_t drops into erase and write).
+//        (Diag(alpha_t) fades in to the right of every S_(t-1)); 8 = customize write strength (beta_t fades
+//        into erase and write).
 // Colours (deck/palette.js): q, k, v are deliberately not coloured here. Each phrase and its whole formula
 // part take the erase / write colour; only Diag(alpha_t) and beta_t keep their own. In the GLA recap,
 // "blanket forget" matches Diag(alpha_t) and "(retrieve ... when queried ...)", brackets included, matches
 // + |v_t><k_t| (write).
 (() => {
   // A piece of a formula that opens up its own space when its step arrives.
-  const slot = (step, cls, tex) =>
-    `<span class="slot ${cls}" data-step="${step}" data-anim="fade"><span class="in">\\(${tex}\\)</span></span>`;
+  const slot = (step, tex) =>
+    `<span class="slot" data-step="${step}" data-anim="fade"><span class="in">\\(${tex}\\)</span></span>`;
   const diag = String.raw`\ca{\mathrm{Diag}(\alpha_t)}`;
-  const forget = () => slot(7, 'fly', diag);
-  const beta = () => slot(8, 'drop', String.raw`\cb{\beta_t}`);
+  const forget = () => slot(7, diag);
+  const beta = () => slot(8, String.raw`\cb{\beta_t}`);
 
   // "+ (beta_t) |v_t><k_t|", identical on both lines; `step` reveals it after the rest of its line
   const writeTerm = (step) =>
@@ -1492,7 +1489,7 @@ Deck.slide({
       <h2>Kimi Delta Attention <a class="cite" href="https://arxiv.org/abs/2510.26692" target="_blank" rel="noopener">Kimi Team, arXiv 2025</a></h2>
 
       <div class="text">
-        <p class="prior">The GLA update <span class="formula">${String.raw`\(S_t = S_{t-1}\)`}<span class="source">${`\\(${diag}\\)`}</span><span class="write">${String.raw`\({} + |v_t\rangle\langle k_t|\)`}</span></span></p>
+        <p class="prior">The GLA update <span class="formula">${String.raw`\(S_t = S_{t-1}\)`}<span>${`\\(${diag}\\)`}</span><span class="write">${String.raw`\({} + |v_t\rangle\langle k_t|\)`}</span></span></p>
         <p class="indent" data-step="1"><span class="alpha">blanket forget</span>, then add <span class="write">(retrieve ${String.raw`\(|v_t\rangle\)`} when queried ${String.raw`\(|k_t\rangle\)`})</span></p>
 
         <p class="but" data-step="2">But! It's not strictly true that ${String.raw`\(S_t|k_t\rangle = |v_t\rangle\)`}</p>
@@ -1531,47 +1528,11 @@ Deck.slide({
       #kda .eq { margin: 0 14px; }
       #kda .text .restore { margin-top: 22px; }
 
-      /* inserted terms: width opens from 0, content is never clipped */
-      #kda .slot { display: inline-grid; grid-template-columns: 0fr; transition: grid-template-columns 0.45s var(--ease), opacity 0.3s var(--ease); }
+      /* inserted terms: width opens from 0, then the term fades in; content is never clipped */
+      #kda .slot { display: inline-grid; grid-template-columns: 0fr; transition: grid-template-columns 0.45s var(--ease), opacity 0.45s var(--ease) 0.2s; }
       #kda .slot.is-shown { grid-template-columns: 1fr; }
       #kda .slot > .in { min-width: 0; white-space: nowrap; }
-
-      /* Diag(alpha_t) starts on top of its copy in the GLA update (--dx, --dy set in setup) */
-      #kda .fly > .in { translate: var(--dx, 0px) var(--dy, 0px); transition: translate 0.8s var(--ease); }
-      #kda .fly.is-shown > .in { translate: 0px 0px; }
-
-      /* beta_t drops in from above, slightly enlarged */
-      #kda .drop > .in { translate: 0px -24px; scale: 1.7; transition: translate 0.6s var(--ease) 0.15s, scale 0.6s var(--ease) 0.15s; }
-      #kda .drop.is-shown > .in { translate: 0px 0px; scale: 1; }
     `,
-    setup({ el, onStep }) {
-      // Layout offsets ignore transforms, so these are design px whatever the slide's scale or animation state.
-      const position = (node) => {
-        let x = 0;
-        let y = 0;
-        for (let n = node; n; n = n.offsetParent) {
-          x += n.offsetLeft;
-          y += n.offsetTop;
-        }
-        return { x, y };
-      };
-      onStep(() => {
-        const source = el.querySelector('.source mjx-container');
-        if (!source) return; // MathJax not typeset yet
-        const from = position(source);
-        for (const node of el.querySelectorAll('.fly')) {
-          const target = node.querySelector('mjx-container');
-          if (!target) continue;
-          const to = position(target);
-          for (const other of node.closest('.line').querySelectorAll('.slot')) {
-            if (other === node) break;
-            to.x -= other.offsetWidth; // 0 while collapsed, as at the start of the flight
-          }
-          node.style.setProperty('--dx', `${from.x - to.x}px`);
-          node.style.setProperty('--dy', `${from.y - to.y}px`);
-        }
-      });
-    },
   });
 })();
 </script>
